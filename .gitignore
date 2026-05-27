@@ -1,0 +1,46 @@
+# Node / pnpm
+node_modules
+.pnpm-store
+.pnp
+.pnp.*
+
+# Build outputs
+dist
+dist-ssr
+build
+coverage
+*.tsbuildinfo
+
+# Tauri / Rust
+src-tauri/target
+src-tauri/gen/schemas
+
+# Sidecar binaries are fetched at build/dev time and never committed.
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
+!src-tauri/binaries/README.md
+
+# Editor / OS
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+
+# Local env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test artifacts
+test-results
+playwright-report
+
+# OS-specific cache that Tauri may emit
+.tauri

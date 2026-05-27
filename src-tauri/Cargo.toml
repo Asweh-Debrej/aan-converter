@@ -1,0 +1,98 @@
+[package]
+name = "aan-converter"
+version = "0.1.0"
+description = "Privacy-first desktop converter. Convert anything, nothing leaves your device."
+authors = ["Aan"]
+edition = "2021"
+rust-version = "1.77"
+
+# Library + binary layout: `lib.rs` carries all logic so tests and the CLI
+# entry in `main.rs` can both consume it. Tauri 2's recommended pattern.
+[lib]
+name = "aan_converter_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+# --- Tauri core + plugins ---
+tauri = { version = "2.1", features = ["tray-icon"] }
+tauri-plugin-shell = "2.0"
+tauri-plugin-fs = "2.0"
+tauri-plugin-dialog = "2.0"
+tauri-plugin-os = "2.0"
+tauri-plugin-notification = "2.0"
+tauri-plugin-global-shortcut = "2.0"
+
+# --- Async runtime ---
+tokio = { version = "1.40", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures = "0.3"
+async-trait = "0.1"
+
+# --- Storage ---
+sqlx = { version = "0.8", features = [
+    "runtime-tokio-rustls",
+    "sqlite",
+    "migrate",
+    "chrono",
+    "uuid",
+    "json",
+] }
+
+# --- Serialization + IPC types ---
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# --- Errors + logging ---
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# --- Utilities ---
+uuid = { version = "1.10", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+dashmap = "6.1"
+regex = "1.11"
+infer = "0.16"
+walkdir = "2.5"
+
+# --- Image conversion (native, no sidecar) ---
+# `image` covers png/jpeg/gif/tiff/bmp/ico and webp decoding. We layer encoders
+# for higher-quality output: `webp` for WebP encode, `ravif` for AVIF encode,
+# `oxipng` for PNG optimization. EXIF is stripped by default (re-encoded from
+# DynamicImage); we use kamadak-exif only to *read* metadata for smart hints.
+image = { version = "0.25", default-features = true, features = ["exr"] }
+webp = "0.3"
+# default-features disables the "asm" feature which requires NASM (nasm.us).
+# Install NASM and re-enable with `ravif = "0.11"` for faster AVIF encoding.
+ravif = { version = "0.11", default-features = false }
+oxipng = { version = "9.1", default-features = false, features = ["parallel", "zopfli"] }
+kamadak-exif = "0.6"
+rgb = "0.8"
+imgref = "1"
+# SVG rasterisation: pure-Rust renderer, re-exports usvg and tiny-skia.
+resvg = "0.47"
+# JPEG XL decode: pure-Rust JXL decoder. The `image` feature provides
+# JxlDecoder implementing image::ImageDecoder for drop-in decode.
+jxl-oxide = { version = "0.12", features = ["image"] }
+# RAW photo decode: covers Canon CR2/NEF/ARW/DNG/RAF/RW2/ORF and more.
+rawler = "0.7"
+# Multi-size ICO packing: assembles the standard 16/32/48/64/128/256 px layers.
+ico = "0.3"
+
+[dev-dependencies]
+tempfile = "3.13"
+tokio-test = "0.4"
+
+[features]
+default = []
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
