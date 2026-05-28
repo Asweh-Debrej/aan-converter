@@ -16,6 +16,9 @@ import {
   Type,
   Video,
   X,
+  BookOpen,
+  MonitorPlay,
+  Spline,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -56,6 +59,9 @@ const KIND_ICONS: Record<JobKind, React.ReactNode> = {
   archive: <Archive className="h-3 w-3" />,
   font: <Type className="h-3 w-3" />,
   spreadsheet: <FileSpreadsheet className="h-3 w-3" />,
+  presentation: <MonitorPlay className="h-3 w-3" />,
+  ebook: <BookOpen className="h-3 w-3" />,
+  vector: <Spline className="h-3 w-3" />,
 };
 
 function matchesFilter(job: JobRow, filter: FilterKey): boolean {
@@ -127,6 +133,13 @@ export function QueueView() {
     (j) => j.status === 'success' || j.status === 'failed' || j.status === 'cancelled'
   );
   const hasFailed = sorted.some((j) => j.status === 'failed');
+
+  const stats = useMemo(() => {
+    const done = sorted.filter((j) => j.status === 'success');
+    const totalIn = done.reduce((s, j) => s + (j.bytes_in ?? 0), 0);
+    const totalOut = done.reduce((s, j) => s + (j.bytes_out ?? 0), 0);
+    return { count: done.length, totalIn, totalOut };
+  }, [sorted]);
 
   function toggleExpanded(id: string) {
     setExpandedId((prev) => (prev === id ? null : id));
@@ -212,6 +225,19 @@ export function QueueView() {
               >
                 <X className="h-3 w-3" />
               </button>
+            )}
+          </div>
+        )}
+        {/* Stats bar: only shown when there are completed jobs with size info */}
+        {stats.count > 0 && stats.totalIn > 0 && (
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 pt-1 text-xs text-muted-foreground" aria-label="Conversion statistics">
+            <span>{stats.count} completed</span>
+            <span>{formatBytes(stats.totalIn)} in</span>
+            <span>{formatBytes(stats.totalOut)} out</span>
+            {stats.totalOut < stats.totalIn && (
+              <span className="text-green-600 dark:text-green-400">
+                -{((1 - stats.totalOut / stats.totalIn) * 100).toFixed(1)}% size
+              </span>
             )}
           </div>
         )}
@@ -382,6 +408,18 @@ function JobCard({
           )}
           {job.status === 'success' && (
             <>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Re-run job"
+                title="Re-run with the same settings"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void onRetry(job.id);
+                }}
+              >
+                <RefreshCw className="h-4 w-4" />
+              </Button>
               {!job.output_is_dir && (
                 <Button
                   size="icon"

@@ -31,6 +31,9 @@ import {
   fontPresetSchema,
   spreadsheetPresetSchema,
   documentPresetSchema,
+  presentationPresetSchema,
+  ebookPresetSchema,
+  vectorPresetSchema,
   type ImagePresetConfig,
   type FfmpegPresetConfig,
   type PdfPresetConfig,
@@ -38,6 +41,9 @@ import {
   type FontPresetConfig,
   type SpreadsheetPresetConfig,
   type DocumentPresetConfig,
+  type PresentationPresetConfig,
+  type EbookPresetConfig,
+  type VectorPresetConfig,
 } from '@/lib/schemas';
 import { cn } from '@/lib/utils';
 
@@ -63,6 +69,9 @@ const KIND_LABELS: Record<JobKind, string> = {
   archive: 'Archive',
   font: 'Font',
   spreadsheet: 'Spreadsheet',
+  presentation: 'Presentation',
+  ebook: 'Ebook',
+  vector: 'Vector',
 };
 
 function NativeSelect({
@@ -283,6 +292,42 @@ function ImageConfigForm({
           onChange={(v) => set('svg_dpi', v ?? 96)}
         />
       </div>
+
+      <div className="flex flex-col gap-3 rounded-md border p-3">
+        <p className="text-xs font-medium text-muted-foreground">Resize</p>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="img-resize-mode">Resize mode</Label>
+          <NativeSelect
+            id="img-resize-mode"
+            value={config.resize_mode ?? 'contain'}
+            onChange={(v) => set('resize_mode', v as ImagePresetConfig['resize_mode'])}
+          >
+            <option value="contain">Contain (shrink only, keep ratio)</option>
+            <option value="cover">Cover (fill & crop center)</option>
+            <option value="pad">Pad (letterbox with background)</option>
+            <option value="stretch">Stretch (ignore ratio)</option>
+          </NativeSelect>
+        </div>
+        {(config.resize_mode ?? 'contain') === 'pad' && (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="img-bg-color">Background color</Label>
+            <div className="flex items-center gap-2">
+              <input
+                id="img-bg-color"
+                type="color"
+                value={config.background_color ?? '#000000'}
+                onChange={(e) => set('background_color', e.target.value)}
+                className="h-9 w-14 cursor-pointer rounded-md border border-input bg-background p-1"
+              />
+              <Input
+                placeholder="#000000"
+                value={config.background_color ?? ''}
+                onChange={(e) => set('background_color', e.target.value || undefined)}
+              />
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -292,12 +337,17 @@ function ImageConfigForm({
 function FfmpegConfigForm({
   config,
   onChange,
+  kind,
 }: {
   config: Partial<FfmpegPresetConfig>;
   onChange: (c: Partial<FfmpegPresetConfig>) => void;
+  kind?: string;
 }) {
   const set = <K extends keyof FfmpegPresetConfig>(key: K, val: FfmpegPresetConfig[K]) =>
     onChange({ ...config, [key]: val });
+
+  const isAudio = kind === 'audio';
+  const isVideo = !isAudio;
 
   return (
     <div className="flex flex-col gap-4">
@@ -385,6 +435,72 @@ function FfmpegConfigForm({
         />
         <p className="text-xs text-muted-foreground">One argument per line, in order.</p>
       </div>
+
+      <div className="flex flex-col gap-3 rounded-md border p-3">
+        <p className="text-xs font-medium text-muted-foreground">Trim</p>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="ff-trim-start">Start offset (sec)</Label>
+            <Input
+              id="ff-trim-start"
+              type="number"
+              min={0}
+              step={0.1}
+              placeholder="0"
+              value={config.trim_start_sec ?? ''}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                set('trim_start_sec', isNaN(v) ? undefined : v);
+              }}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="ff-trim-dur">Duration (sec)</Label>
+            <Input
+              id="ff-trim-dur"
+              type="number"
+              min={0.1}
+              step={0.1}
+              placeholder="none"
+              value={config.trim_duration_sec ?? ''}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                set('trim_duration_sec', isNaN(v) ? undefined : v);
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {isAudio && (
+        <ToggleField
+          id="ff-normalize"
+          label="Normalize audio (EBU R128)"
+          value={config.normalize_audio ?? false}
+          onChange={(v) => set('normalize_audio', v)}
+        />
+      )}
+
+      {isVideo && (
+        <div className="flex flex-col gap-3 rounded-md border p-3">
+          <p className="text-xs font-medium text-muted-foreground">GIF output</p>
+          <ToggleField
+            id="ff-gif-palette"
+            label="Use 2-pass palette (high quality)"
+            value={config.gif_palette ?? false}
+            onChange={(v) => set('gif_palette', v)}
+          />
+          {config.gif_palette && (
+            <NumberOptField
+              id="ff-gif-fps"
+              label="GIF frame rate"
+              placeholder="10"
+              value={config.gif_fps}
+              onChange={(v) => set('gif_fps', v)}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -508,6 +624,7 @@ function ArchiveConfigForm({
               <option value="zip">ZIP</option>
               <option value="tar.gz">TAR.GZ</option>
               <option value="tar.zst">TAR.ZST (Zstandard)</option>
+              <option value="7z">7Z (solid, high compression)</option>
             </NativeSelect>
           </div>
           <RangeField
@@ -544,13 +661,18 @@ function FontConfigForm({
             onChange({ ...config, target_format: v as FontPresetConfig['target_format'] })
           }
         >
-          <option value="woff">WOFF1</option>
-          <option value="ttf">TTF</option>
-          <option value="otf">OTF</option>
+          <option value="woff">WOFF1 (web, legacy)</option>
+          <option value="woff2">WOFF2 (web, modern)</option>
+          <option value="ttf">TTF (desktop)</option>
+          <option value="otf">OTF (desktop)</option>
+          <option value="eot">EOT (legacy IE)</option>
         </NativeSelect>
-        <p className="text-xs text-muted-foreground">
-          WOFF2 requires an external tool and is not supported natively.
-        </p>
+        {(config.target_format ?? 'woff') === 'woff2' && (
+          <p className="text-xs text-muted-foreground">
+            WOFF2 decoding only supports files without glyph table transformation. If conversion
+            fails, convert the WOFF2 back to TTF using an external tool first.
+          </p>
+        )}
       </div>
     </div>
   );
@@ -581,6 +703,7 @@ function SpreadsheetConfigForm({
           <option value="xlsx">XLSX (Excel)</option>
           <option value="csv">CSV</option>
           <option value="tsv">TSV</option>
+          <option value="ods">ODS (LibreOffice)</option>
         </NativeSelect>
       </div>
     </div>
@@ -645,6 +768,175 @@ function DocumentConfigForm({
           Pandoc CLI arguments, one per line. Requires Pandoc to be installed.
         </p>
       </div>
+
+      <div className="flex flex-col gap-3 rounded-md border p-3">
+        <p className="text-xs font-medium text-muted-foreground">Structure</p>
+        <ToggleField
+          id="doc-toc"
+          label="Table of contents"
+          value={config.toc ?? false}
+          onChange={(v) => set('toc', v)}
+        />
+        {config.toc && (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="doc-toc-depth">TOC depth (heading levels)</Label>
+            <Input
+              id="doc-toc-depth"
+              type="number"
+              min={1}
+              max={6}
+              placeholder="3"
+              value={config.toc_depth ?? ''}
+              onChange={(e) => {
+                const n = parseInt(e.target.value, 10);
+                set('toc_depth', isNaN(n) ? undefined : n);
+              }}
+            />
+          </div>
+        )}
+        <ToggleField
+          id="doc-number-sections"
+          label="Number sections"
+          value={config.number_sections ?? false}
+          onChange={(v) => set('number_sections', v)}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---------- PresentationConfigForm -----------------------------------------
+
+function PresentationConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<PresentationPresetConfig>;
+  onChange: (c: Partial<PresentationPresetConfig>) => void;
+}) {
+  const fmt = config.target_format ?? 'pdf';
+  const isImage = fmt === 'png' || fmt === 'jpg';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="pres-fmt">Target format</Label>
+        <NativeSelect
+          id="pres-fmt"
+          value={fmt}
+          onChange={(v) =>
+            onChange({ ...config, target_format: v as PresentationPresetConfig['target_format'] })
+          }
+        >
+          <option value="pdf">PDF (universal)</option>
+          <option value="pptx">PPTX (PowerPoint)</option>
+          <option value="odp">ODP (LibreOffice Impress)</option>
+          <option value="png">PNG slides (one image per slide)</option>
+          <option value="jpg">JPEG slides (one image per slide)</option>
+        </NativeSelect>
+      </div>
+      {isImage && (
+        <p className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-300">
+          Image export produces one file per slide in an output folder. Requires LibreOffice.
+        </p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Requires LibreOffice. Install from{' '}
+        <span className="font-mono">https://www.libreoffice.org/download/</span>
+      </p>
+    </div>
+  );
+}
+
+// ---------- EbookConfigForm -------------------------------------------------
+
+function EbookConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<EbookPresetConfig>;
+  onChange: (c: Partial<EbookPresetConfig>) => void;
+}) {
+  const set = <K extends keyof EbookPresetConfig>(key: K, val: EbookPresetConfig[K]) =>
+    onChange({ ...config, [key]: val });
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="ebook-fmt">Target format</Label>
+        <NativeSelect
+          id="ebook-fmt"
+          value={config.target_format ?? 'epub'}
+          onChange={(v) => set('target_format', v as EbookPresetConfig['target_format'])}
+        >
+          <option value="epub">EPUB (standard ebook)</option>
+          <option value="mobi">MOBI (Kindle legacy)</option>
+          <option value="azw3">AZW3 (Kindle modern)</option>
+          <option value="pdf">PDF</option>
+          <option value="txt">Plain text</option>
+          <option value="rtf">RTF</option>
+          <option value="htmlz">HTMLZ (zipped HTML)</option>
+          <option value="fb2">FB2 (FictionBook)</option>
+        </NativeSelect>
+      </div>
+      <ToggleField
+        id="ebook-embed-fonts"
+        label="Embed all fonts"
+        value={config.embed_fonts ?? false}
+        onChange={(v) => set('embed_fonts', v)}
+      />
+      <p className="text-xs text-muted-foreground">
+        Requires Calibre. Install from{' '}
+        <span className="font-mono">https://calibre-ebook.com/download</span>
+      </p>
+    </div>
+  );
+}
+
+// ---------- VectorConfigForm ------------------------------------------------
+
+function VectorConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<VectorPresetConfig>;
+  onChange: (c: Partial<VectorPresetConfig>) => void;
+}) {
+  const set = <K extends keyof VectorPresetConfig>(key: K, val: VectorPresetConfig[K]) =>
+    onChange({ ...config, [key]: val });
+
+  const fmt = config.target_format ?? 'svg';
+  const isPng = fmt === 'png';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="vec-fmt">Target format</Label>
+        <NativeSelect
+          id="vec-fmt"
+          value={fmt}
+          onChange={(v) => set('target_format', v as VectorPresetConfig['target_format'])}
+        >
+          <option value="svg">SVG (vector, universal)</option>
+          <option value="png">PNG (raster)</option>
+          <option value="pdf">PDF</option>
+          <option value="eps">EPS (PostScript)</option>
+        </NativeSelect>
+      </div>
+      {isPng && (
+        <RangeField
+          id="vec-dpi"
+          label="DPI (raster resolution)"
+          value={config.dpi ?? 96}
+          min={36}
+          max={1200}
+          onChange={(v) => set('dpi', v)}
+        />
+      )}
+      <p className="text-xs text-muted-foreground">
+        Requires Inkscape. Install from{' '}
+        <span className="font-mono">https://inkscape.org/release/</span>
+      </p>
     </div>
   );
 }
@@ -677,6 +969,9 @@ export function PresetEditorDialog({
   const [fontConfig, setFontConfig] = useState<Partial<FontPresetConfig>>({});
   const [spreadsheetConfig, setSpreadsheetConfig] = useState<Partial<SpreadsheetPresetConfig>>({});
   const [documentConfig, setDocumentConfig] = useState<Partial<DocumentPresetConfig>>({});
+  const [presentationConfig, setPresentationConfig] = useState<Partial<PresentationPresetConfig>>({});
+  const [ebookConfig, setEbookConfig] = useState<Partial<EbookPresetConfig>>({});
+  const [vectorConfig, setVectorConfig] = useState<Partial<VectorPresetConfig>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -717,6 +1012,21 @@ export function PresetEditorDialog({
           setDocumentConfig(p.success ? p.data : raw);
           break;
         }
+        case 'presentation': {
+          const p = presentationPresetSchema.safeParse(raw);
+          setPresentationConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'ebook': {
+          const p = ebookPresetSchema.safeParse(raw);
+          setEbookConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'vector': {
+          const p = vectorPresetSchema.safeParse(raw);
+          setVectorConfig(p.success ? p.data : raw);
+          break;
+        }
         default: {
           const p = ffmpegPresetSchema.safeParse(raw);
           setFfmpegConfig(p.success ? p.data : raw);
@@ -732,6 +1042,9 @@ export function PresetEditorDialog({
       setFontConfig({});
       setSpreadsheetConfig({});
       setDocumentConfig({});
+      setPresentationConfig({});
+      setEbookConfig({});
+      setVectorConfig({});
     }
     setError(null);
   }, [existing, open]);
@@ -781,6 +1094,24 @@ export function PresetEditorDialog({
         config = r.data;
         break;
       }
+      case 'presentation': {
+        const r = presentationPresetSchema.safeParse(presentationConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
+      case 'ebook': {
+        const r = ebookPresetSchema.safeParse(ebookConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
+      case 'vector': {
+        const r = vectorPresetSchema.safeParse(vectorConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
       default: {
         const r = ffmpegPresetSchema.safeParse(ffmpegConfig);
         if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid FFmpeg config'); return; }
@@ -816,7 +1147,10 @@ export function PresetEditorDialog({
       case 'font': return <FontConfigForm config={fontConfig} onChange={setFontConfig} />;
       case 'spreadsheet': return <SpreadsheetConfigForm config={spreadsheetConfig} onChange={setSpreadsheetConfig} />;
       case 'document': return <DocumentConfigForm config={documentConfig} onChange={setDocumentConfig} />;
-      default: return <FfmpegConfigForm config={ffmpegConfig} onChange={setFfmpegConfig} />;
+      case 'presentation': return <PresentationConfigForm config={presentationConfig} onChange={setPresentationConfig} />;
+      case 'ebook': return <EbookConfigForm config={ebookConfig} onChange={setEbookConfig} />;
+      case 'vector': return <VectorConfigForm config={vectorConfig} onChange={setVectorConfig} />;
+      default: return <FfmpegConfigForm config={ffmpegConfig} onChange={setFfmpegConfig} kind={kind} />;
     }
   }
 
@@ -829,6 +1163,9 @@ export function PresetEditorDialog({
     archive: 'Archive settings',
     font: 'Font settings',
     spreadsheet: 'Spreadsheet settings',
+    presentation: 'Presentation settings',
+    ebook: 'Ebook settings',
+    vector: 'Vector settings',
   };
 
   return (

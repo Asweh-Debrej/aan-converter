@@ -16,7 +16,10 @@ export type JobKind =
   | 'pdf'
   | 'archive'
   | 'font'
-  | 'spreadsheet';
+  | 'spreadsheet'
+  | 'presentation'
+  | 'ebook'
+  | 'vector';
 
 export interface JobRow {
   id: string;
@@ -51,6 +54,16 @@ export interface PresetRow {
 export interface SettingRow {
   key: string;
   value: string;
+}
+
+/** Status of an optional system tool (LibreOffice, Calibre, Inkscape, 7-Zip). */
+export interface SystemToolStatus {
+  name: string;
+  key: string;
+  path: string | null;
+  available: boolean;
+  installUrl: string;
+  description: string;
 }
 
 export interface ProgressEvent {

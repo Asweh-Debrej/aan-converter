@@ -29,7 +29,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { tauri } from '@/lib/tauri';
-import { cn, getPresetFormatHint, isArchiveCompressPreset, kindMatchesPreset } from '@/lib/utils';
+import { cn, getPresetFormatHint, isMultiInputPreset, kindMatchesPreset } from '@/lib/utils';
 import { usePresetsStore } from '@/stores/presets-store';
 import { useQueueStore } from '@/stores/queue-store';
 import { useSettingsStore } from '@/stores/settings-store';
@@ -47,7 +47,7 @@ export function DropZone() {
   const [outputDirOverride, setOutputDirOverride] = useState<string | null>(null);
 
   const selectedPreset = presets.find((p) => p.id === selectedPresetId) ?? null;
-  const isArchiveCompress = isArchiveCompressPreset(selectedPreset);
+  const isArchiveCompress = isMultiInputPreset(selectedPreset);
   const formatHint = getPresetFormatHint(selectedPreset);
 
   // The effective output dir shown in the UI

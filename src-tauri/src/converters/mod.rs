@@ -27,6 +27,9 @@ pub mod archive;
 pub mod font;
 pub mod spreadsheet;
 pub mod pandoc;
+pub mod presentation;
+pub mod ebook;
+pub mod vector;
 pub mod progress;
 
 pub use progress::{Progress, ProgressSink};
@@ -42,12 +45,18 @@ pub enum JobKind {
     Document,
     /// PDF creation (image→PDF) and rendering (PDF→images).
     Pdf,
-    /// Archive compress and extract (ZIP, TAR.GZ, TAR.ZST, …).
+    /// Archive compress and extract (ZIP, TAR.GZ, TAR.ZST, 7Z, RAR…).
     Archive,
-    /// Font format conversion (TTF/OTF ↔ WOFF).
+    /// Font format conversion (TTF/OTF ↔ WOFF ↔ WOFF2 ↔ EOT).
     Font,
     /// Spreadsheet conversion (XLSX ↔ CSV ↔ TSV ↔ ODS).
     Spreadsheet,
+    /// Presentation conversion (PPTX, ODP, PPT → PDF/images, via LibreOffice).
+    Presentation,
+    /// Ebook conversion (EPUB, MOBI, AZW, FB2, … via Calibre).
+    Ebook,
+    /// Vector graphics conversion (SVG, AI, EPS, EMF → SVG/PNG/PDF via Inkscape).
+    Vector,
 }
 
 impl JobKind {
@@ -61,6 +70,9 @@ impl JobKind {
             JobKind::Archive => "archive",
             JobKind::Font => "font",
             JobKind::Spreadsheet => "spreadsheet",
+            JobKind::Presentation => "presentation",
+            JobKind::Ebook => "ebook",
+            JobKind::Vector => "vector",
         }
     }
 }
@@ -172,6 +184,12 @@ impl Registry {
             Arc::new(spreadsheet::SpreadsheetConverter::new()),
             // Pandoc document converter (Markdown, DOCX, HTML, EPUB…).
             Arc::new(pandoc::PandocConverter::new(handle.clone())),
+            // Presentation converter (PPTX, ODP → PDF/images) via LibreOffice.
+            Arc::new(presentation::PresentationConverter::new()),
+            // Ebook converter (EPUB, MOBI, AZW, FB2, …) via Calibre.
+            Arc::new(ebook::EbookConverter::new()),
+            // Vector graphics converter (SVG/AI/EPS → SVG/PNG/PDF) via Inkscape.
+            Arc::new(vector::VectorConverter::new()),
             // FFmpeg covers video + audio. Requires sidecar binaries.
             Arc::new(ffmpeg::FfmpegConverter::new(handle.clone())),
         ];
@@ -224,5 +242,8 @@ mod tests {
         assert_eq!(JobKind::Archive.as_str(), "archive");
         assert_eq!(JobKind::Font.as_str(), "font");
         assert_eq!(JobKind::Spreadsheet.as_str(), "spreadsheet");
+        assert_eq!(JobKind::Presentation.as_str(), "presentation");
+        assert_eq!(JobKind::Ebook.as_str(), "ebook");
+        assert_eq!(JobKind::Vector.as_str(), "vector");
     }
 }

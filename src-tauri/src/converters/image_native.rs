@@ -55,8 +55,11 @@ pub(crate) const SUPPORTED_IN: &[&str] = &[
     "svg",
     // JPEG XL (jxl-oxide, decode only)
     "jxl",
-    // RAW camera (rawler)
+    // RAW camera (rawler handles all of these)
     "cr2", "nef", "arw", "dng", "raf", "rw2", "orf", "raw",
+    // Additional RAW cameras supported by rawler
+    "cr3", "pef", "srw", "iiq", "fff", "3fr", "mrw", "x3f",
+    "erf", "kdc", "dcr", "k25", "mef", "mos", "sr2", "srf",
     // Photoshop
     "psd", "psb",
 ];
@@ -116,12 +119,32 @@ pub struct ImagePresetConfig {
     /// Ignored for non-SVG input.
     #[serde(default = "default_svg_dpi")]
     pub svg_dpi: f32,
+
+    // ---- Fase 15: Resize modes ----
+    /// How to resize when both `max_width` and `max_height` are set.
+    ///
+    /// - `"contain"` (default): scale down to fit within the bounding box
+    ///   while preserving aspect ratio. Output may be smaller than the box.
+    /// - `"cover"`: scale and center-crop to exactly fill the bounding box.
+    ///   Some pixels are cropped; no empty space appears.
+    /// - `"pad"`: scale to fit within the box, then pad the remaining space
+    ///   with `background_color` (default: white for JPEG, transparent for PNG/WebP).
+    /// - `"stretch"`: resize to the exact dimensions ignoring aspect ratio.
+    #[serde(default = "default_resize_mode")]
+    pub resize_mode: String,
+
+    /// Background fill colour for `resize_mode: "pad"`, as an HTML hex colour
+    /// string (e.g. `"#ffffff"` for white, `"#000000"` for black).
+    /// Ignored for other resize modes.
+    #[serde(default)]
+    pub background_color: Option<String>,
 }
 
 fn default_quality() -> u8 { 82 }
 fn default_png_level() -> u8 { 4 }
 fn default_avif_speed() -> u8 { 6 }
 fn default_svg_dpi() -> f32 { 96.0 }
+fn default_resize_mode() -> String { "contain".into() }
 
 impl Default for ImagePresetConfig {
     fn default() -> Self {
@@ -135,6 +158,8 @@ impl Default for ImagePresetConfig {
             keep_metadata: false,
             lossless: false,
             svg_dpi: default_svg_dpi(),
+            resize_mode: default_resize_mode(),
+            background_color: None,
         }
     }
 }
@@ -229,10 +254,14 @@ fn run_blocking(
     check_cancel(&cancel)?;
 
     // SVG is already rendered at the target size when max_width/max_height is
-    // set (decode_svg handles that), so scaled_size may return None here.
-    if let Some((w, h)) = scaled_size(&img, cfg.max_width, cfg.max_height) {
-        progress.send(0.3, Some(format!("Resizing to {w}x{h}")), None);
-        img = img.resize(w, h, FilterType::Lanczos3);
+    // set (decode_svg handles that), so apply_resize may return the image
+    // unchanged in the "contain" path when already within bounds.
+    if cfg.max_width.is_some() || cfg.max_height.is_some() {
+        let (new_img, label) = apply_resize(img, &cfg);
+        if let Some(l) = label {
+            progress.send(0.3, Some(l), None);
+        }
+        img = new_img;
     }
     check_cancel(&cancel)?;
 
@@ -546,7 +575,7 @@ fn srgb_gamma(linear: f32) -> f32 {
 }
 
 // ---------------------------------------------------------------------------
-// Resize helper
+// Resize helpers  (Fase 15)
 // ---------------------------------------------------------------------------
 
 /// Return scaled-down output dimensions that fit `img` within the given max
@@ -565,6 +594,140 @@ pub(crate) fn scaled_size(
     let nw = ((w as f64 * r).round() as u32).max(1);
     let nh = ((h as f64 * r).round() as u32).max(1);
     Some((nw, nh))
+}
+
+/// Apply the configured resize mode and return the resized image along with
+/// an optional progress label.
+///
+/// Modes:
+/// - `"contain"` (default): shrink to fit within the bounding box, preserving
+///   aspect ratio. Enlargement is not performed (noop when already smaller).
+/// - `"cover"`: scale to fill the bounding box exactly, then center-crop.
+/// - `"pad"`: contain + fill remaining area with `background_color`.
+/// - `"stretch"`: resize to exact dimensions, ignoring aspect ratio.
+pub(crate) fn apply_resize(
+    img: DynamicImage,
+    cfg: &ImagePresetConfig,
+) -> (DynamicImage, Option<String>) {
+    let max_w = match cfg.max_width {
+        Some(w) => w,
+        None => {
+            // Only one dimension specified — fall back to contain behaviour.
+            if let Some((w, h)) = scaled_size(&img, cfg.max_width, cfg.max_height) {
+                let label = format!("Resizing to {w}x{h}");
+                return (img.resize(w, h, FilterType::Lanczos3), Some(label));
+            }
+            return (img, None);
+        }
+    };
+    let max_h = match cfg.max_height {
+        Some(h) => h,
+        None => {
+            if let Some((w, h)) = scaled_size(&img, cfg.max_width, cfg.max_height) {
+                let label = format!("Resizing to {w}x{h}");
+                return (img.resize(w, h, FilterType::Lanczos3), Some(label));
+            }
+            return (img, None);
+        }
+    };
+
+    let src_w = img.width();
+    let src_h = img.height();
+
+    match cfg.resize_mode.as_str() {
+        "cover" => {
+            // Scale to fill both dimensions (scale by the *larger* ratio), then crop.
+            let scale_w = max_w as f64 / src_w as f64;
+            let scale_h = max_h as f64 / src_h as f64;
+            let scale = scale_w.max(scale_h);
+            let scaled_w = ((src_w as f64 * scale).round() as u32).max(1);
+            let scaled_h = ((src_h as f64 * scale).round() as u32).max(1);
+            let scaled = img.resize_exact(scaled_w, scaled_h, FilterType::Lanczos3);
+            let x = (scaled_w.saturating_sub(max_w)) / 2;
+            let y = (scaled_h.saturating_sub(max_h)) / 2;
+            let cropped = scaled.crop_imm(x, y, max_w, max_h);
+            let label = format!("Cropping to {max_w}x{max_h}");
+            (cropped, Some(label))
+        }
+        "stretch" => {
+            let label = format!("Stretching to {max_w}x{max_h}");
+            (img.resize_exact(max_w, max_h, FilterType::Lanczos3), Some(label))
+        }
+        "pad" => {
+            // 1. Scale to contain.
+            let scale = (max_w as f64 / src_w as f64).min(max_h as f64 / src_h as f64);
+            let fit_w = ((src_w as f64 * scale).round() as u32).max(1).min(max_w);
+            let fit_h = ((src_h as f64 * scale).round() as u32).max(1).min(max_h);
+            let scaled = img.resize_exact(fit_w, fit_h, FilterType::Lanczos3);
+
+            // 2. Parse background colour.
+            let (r, g, b, a) = parse_hex_color(cfg.background_color.as_deref());
+            let mut canvas = image::RgbaImage::new(max_w, max_h);
+            for px in canvas.pixels_mut() {
+                *px = image::Rgba([r, g, b, a]);
+            }
+
+            // 3. Composite scaled image centred on the canvas.
+            let ox = (max_w.saturating_sub(fit_w)) / 2;
+            let oy = (max_h.saturating_sub(fit_h)) / 2;
+            let rgba = scaled.to_rgba8();
+            for (sx, sy, px) in rgba.enumerate_pixels() {
+                let dx = ox + sx;
+                let dy = oy + sy;
+                if dx < max_w && dy < max_h {
+                    // Alpha-composite: source over destination.
+                    let sa = px.0[3] as f32 / 255.0;
+                    let da = 1.0 - sa;
+                    let cr = (px.0[0] as f32 * sa + r as f32 * da) as u8;
+                    let cg = (px.0[1] as f32 * sa + g as f32 * da) as u8;
+                    let cb = (px.0[2] as f32 * sa + b as f32 * da) as u8;
+                    canvas.put_pixel(dx, dy, image::Rgba([cr, cg, cb, 255]));
+                }
+            }
+            let label = format!("Padding to {max_w}x{max_h}");
+            (DynamicImage::ImageRgba8(canvas), Some(label))
+        }
+        _ /* "contain" */ => {
+            // Only shrink, never enlarge.
+            if let Some((w, h)) = scaled_size(&img, Some(max_w), Some(max_h)) {
+                let label = format!("Resizing to {w}x{h}");
+                (img.resize(w, h, FilterType::Lanczos3), Some(label))
+            } else {
+                (img, None)
+            }
+        }
+    }
+}
+
+/// Parse a CSS hex colour string (`#rgb`, `#rrggbb`, or `#rrggbbaa`) into
+/// RGBA bytes. Defaults to opaque white for any malformed input.
+fn parse_hex_color(hex: Option<&str>) -> (u8, u8, u8, u8) {
+    let s = match hex {
+        Some(s) => s.trim_start_matches('#'),
+        None => return (255, 255, 255, 255),
+    };
+    match s.len() {
+        3 => {
+            let r = u8::from_str_radix(&s[0..1].repeat(2), 16).unwrap_or(255);
+            let g = u8::from_str_radix(&s[1..2].repeat(2), 16).unwrap_or(255);
+            let b = u8::from_str_radix(&s[2..3].repeat(2), 16).unwrap_or(255);
+            (r, g, b, 255)
+        }
+        6 => {
+            let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(255);
+            let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(255);
+            let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(255);
+            (r, g, b, 255)
+        }
+        8 => {
+            let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(255);
+            let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(255);
+            let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(255);
+            let a = u8::from_str_radix(&s[6..8], 16).unwrap_or(255);
+            (r, g, b, a)
+        }
+        _ => (255, 255, 255, 255),
+    }
 }
 
 // ---------------------------------------------------------------------------

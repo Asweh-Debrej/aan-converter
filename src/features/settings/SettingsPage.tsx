@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { CheckCircle, Folder, Keyboard, Loader2, XCircle } from 'lucide-react';
+import { CheckCircle, ExternalLink, Folder, Keyboard, Loader2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { tauri } from '@/lib/tauri';
+import type { SystemToolStatus } from '@/lib/types';
 import type { Theme } from '@/lib/theme';
 import { useSettingsStore } from '@/stores/settings-store';
 
@@ -43,9 +44,12 @@ export function SettingsPage() {
   const [ffmpegVersion, setFfmpegVersion] = useState<string | null>(null);
   const [pandocStatus, setPandocStatus] = useState<PandocStatus>('idle');
   const [pandocVersion, setPandocVersion] = useState<string | null>(null);
+  const [systemTools, setSystemTools] = useState<SystemToolStatus[] | null>(null);
+  const [systemToolsLoading, setSystemToolsLoading] = useState(false);
 
   useEffect(() => {
     void useSettingsStore.getState().hydrate();
+    void checkSystemTools();
   }, []);
 
   async function checkFfmpeg() {
@@ -69,6 +73,18 @@ export function SettingsPage() {
     } catch (e) {
       setPandocVersion(String(e));
       setPandocStatus('error');
+    }
+  }
+
+  async function checkSystemTools() {
+    setSystemToolsLoading(true);
+    try {
+      const tools = await tauri.checkSystemTools();
+      setSystemTools(tools);
+    } catch (e) {
+      toast.error(`System tools check failed: ${String(e)}`);
+    } finally {
+      setSystemToolsLoading(false);
     }
   }
 
@@ -267,6 +283,67 @@ export function SettingsPage() {
                 <XCircle className="h-4 w-4 shrink-0 text-destructive" />
               )}
               <span className="truncate text-muted-foreground">{pandocVersion ?? 'Checking...'}</span>
+            </div>
+          )}
+        </section>
+
+        <Separator />
+
+        {/* Optional system tools */}
+        <section>
+          <div className="flex items-center justify-between">
+            <div>
+              <Label>Optional system tools</Label>
+              <p className="text-xs text-muted-foreground">
+                Install these to unlock additional conversion presets.
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={systemToolsLoading}
+              onClick={() => void checkSystemTools()}
+            >
+              {systemToolsLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Recheck
+            </Button>
+          </div>
+          {systemToolsLoading && !systemTools && (
+            <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Checking...
+            </div>
+          )}
+          {systemTools && (
+            <div className="mt-3 divide-y rounded-md border">
+              {systemTools.map((tool) => (
+                <div key={tool.key} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {tool.available ? (
+                      <CheckCircle className="h-4 w-4 shrink-0 text-green-500" aria-label="Available" />
+                    ) : (
+                      <XCircle className="h-4 w-4 shrink-0 text-destructive" aria-label="Not found" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{tool.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {tool.available && tool.path ? tool.path : tool.description}
+                      </p>
+                    </div>
+                  </div>
+                  {!tool.available && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => void tauri.openFile(tool.installUrl)}
+                    >
+                      <ExternalLink className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      Install
+                    </Button>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </section>

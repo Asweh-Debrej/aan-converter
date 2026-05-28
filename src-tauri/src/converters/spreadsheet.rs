@@ -1,17 +1,22 @@
-//! Spreadsheet converter: XLSX ↔ CSV ↔ TSV ↔ ODS.
+//! Spreadsheet converter: XLSX / XLSM / XLS / ODS ↔ CSV ↔ TSV.
 //!
 //! ## Read support (via calamine)
 //! - XLSX (Office Open XML)
+//! - XLSM (Excel macro-enabled workbook — macros are stripped on conversion)
 //! - XLS (legacy Excel binary)
 //! - ODS (OpenDocument Spreadsheet)
-//! - CSV (auto-detected delimiter)
+//! - CSV / TSV
 //!
 //! ## Write support
 //! - XLSX (via rust_xlsxwriter)
+//! - ODS (via LibreOffice `soffice --headless`, if installed)
 //! - CSV / TSV (via csv crate)
 //!
-//! Only the first sheet is converted for multi-sheet workbooks (XLS/XLSX/ODS).
-//! A note about the sheet selection is appended to the conversion detail.
+//! Only the first sheet is converted for multi-sheet workbooks.
+//!
+//! ### ODS write requirement
+//! Writing ODS requires LibreOffice to be installed on the host machine.
+//! Download it from <https://www.libreoffice.org/download/>.
 
 use std::path::Path;
 
@@ -30,7 +35,7 @@ use crate::converters::progress::ProgressSink;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpreadsheetPresetConfig {
-    /// Target format: "xlsx", "csv", "tsv".
+    /// Target format: "xlsx", "ods", "csv", "tsv".
     #[serde(default = "default_target")]
     pub target_format: String,
     /// Column delimiter for CSV/TSV output.  Defaults to "," for csv, "\t" for tsv.
@@ -64,7 +69,7 @@ impl SpreadsheetConverter {
     pub fn new() -> Self { Self }
 }
 
-const SPREADSHEET_IN: &[&str] = &["xlsx", "xls", "ods", "csv", "tsv"];
+const SPREADSHEET_IN: &[&str] = &["xlsx", "xlsm", "xls", "ods", "csv", "tsv"];
 
 #[async_trait]
 impl Converter for SpreadsheetConverter {
@@ -219,6 +224,69 @@ fn write_delimited(rows: &[Vec<String>], _output: &Path, delim: u8) -> Result<Ve
         .map_err(|e| ConversionError::Other(format!("CSV into_inner: {e}")))
 }
 
+/// Write rows to ODS by first creating a temp XLSX, then converting with LibreOffice.
+fn write_ods_via_libreoffice(
+    rows: &[Vec<String>],
+    _input: &Path,
+    output: &Path,
+) -> Result<u64, ConversionError> {
+    let soffice = crate::util::system_tools::find_system_tool("soffice", &[
+        r"C:\Program Files\LibreOffice\program",
+        r"C:\Program Files (x86)\LibreOffice\program",
+        "/Applications/LibreOffice.app/Contents/MacOS",
+        "/usr/bin",
+        "/usr/local/bin",
+        "/opt/libreoffice/program",
+        "/opt/homebrew/bin",
+    ]).ok_or_else(|| ConversionError::Other(
+        "LibreOffice is required to write ODS files. \
+         Install it from https://www.libreoffice.org/download/ \
+         and make sure `soffice` is in your PATH.".into()
+    ))?;
+
+    // Write an intermediate XLSX into a temp dir.
+    let tmpdir = tempfile::tempdir()
+        .map_err(|e| ConversionError::Other(format!("tmpdir: {e}")))?;
+    let tmp_xlsx = tmpdir.path().join("__spread.xlsx");
+    let xlsx_bytes = write_xlsx(rows, &tmp_xlsx)?;
+    std::fs::write(&tmp_xlsx, &xlsx_bytes)
+        .map_err(|e| ConversionError::Other(format!("write temp xlsx: {e}")))?;
+
+    // Convert XLSX → ODS via LibreOffice.
+    let status = std::process::Command::new(&soffice)
+        .args([
+            "--headless",
+            "--convert-to", "ods",
+            "--outdir", &tmpdir.path().to_string_lossy(),
+            &tmp_xlsx.to_string_lossy(),
+        ])
+        .status()
+        .map_err(|e| ConversionError::Other(format!("LibreOffice launch failed: {e}")))?;
+
+    if !status.success() {
+        return Err(ConversionError::Other(format!(
+            "LibreOffice exited with code {} while writing ODS.",
+            status.code().unwrap_or(-1)
+        )));
+    }
+
+    let tmp_ods = tmpdir.path().join("__spread.ods");
+    if !tmp_ods.exists() {
+        return Err(ConversionError::Other(
+            "LibreOffice did not produce an ODS file.".into()
+        ));
+    }
+
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(&tmp_ods, output)
+        .map_err(|e| ConversionError::Other(format!("Move ODS: {e}")))?;
+
+    output.metadata().map(|m| m.len())
+        .map_err(|e| ConversionError::Other(format!("stat ODS: {e}")))
+}
+
 fn convert_spreadsheet(
     input: &Path,
     output: &Path,
@@ -227,6 +295,12 @@ fn convert_spreadsheet(
 ) -> Result<(u64, u64), ConversionError> {
     let bytes_in = input.metadata().map(|m| m.len()).unwrap_or(0);
     let rows = read_spreadsheet(input)?;
+
+    if target == "ods" {
+        // ODS write requires LibreOffice as a helper.
+        let bytes_out = write_ods_via_libreoffice(&rows, input, output)?;
+        return Ok((bytes_in, bytes_out));
+    }
 
     let out_bytes: Vec<u8> = match target {
         "xlsx" => write_xlsx(&rows, output)?,

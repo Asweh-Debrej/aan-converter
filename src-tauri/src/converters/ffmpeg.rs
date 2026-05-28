@@ -64,6 +64,40 @@ pub struct FfmpegPresetConfig {
     /// (preset author == app or power user). Each entry is one argv slot.
     #[serde(default)]
     pub extra_args: Vec<String>,
+
+    // ---- Fase 16: Trim ----
+    /// Seek offset in seconds placed *before* the input (`-ss`). This is the
+    /// fast-seek variant: it is inaccurate by up to a GOP but fast for long
+    /// files. For precise trimming (at the cost of speed) set this to 0 and
+    /// use `-ss` in `extra_args` after the input.
+    #[serde(default)]
+    pub trim_start_sec: Option<f64>,
+    /// Maximum output duration in seconds (`-t`). Applied after the seek.
+    #[serde(default)]
+    pub trim_duration_sec: Option<f64>,
+
+    // ---- Fase 13: Frame extraction / thumbnail ----
+    /// Stop after encoding this many video frames. 1 = single thumbnail.
+    /// When set, the audio track is suppressed automatically (`-an`).
+    #[serde(default)]
+    pub vframes: Option<u32>,
+
+    // ---- Fase 11: Audio normalization ----
+    /// Apply EBU R128 loudness normalisation via the `loudnorm` filter
+    /// (`I=-16 TP=-1.5 LRA=11`). Incompatible with `audio_codec: "copy"`.
+    #[serde(default)]
+    pub normalize_audio: bool,
+
+    // ---- Fase 13: High-quality two-pass GIF ----
+    /// Use two-pass palette-based GIF encoding (palettegen + paletteuse).
+    /// Only applies when the output extension is `gif`. Ignored otherwise.
+    /// Produces dramatically better colour fidelity than single-pass GIF.
+    #[serde(default)]
+    pub gif_palette: bool,
+    /// Frames per second for GIF output. Defaults to 10 when unset.
+    /// Values above 25 are clamped by most browsers anyway.
+    #[serde(default)]
+    pub gif_fps: Option<u32>,
 }
 
 const VIDEO_EXTS: &[&str] = &[
@@ -142,6 +176,12 @@ impl Converter for FfmpegConverter {
             return Err(ConversionError::InputMissing(spec.input_path.clone()));
         }
         ensure_parent_dir(&spec.output_path)?;
+
+        // Dispatch to 2-pass GIF encoder when requested.
+        let out_ext = ext_lower(&spec.output_path).unwrap_or_default();
+        if out_ext == "gif" && cfg.gif_palette {
+            return convert_gif_two_pass(&self.handle, spec, cfg, progress, cancel).await;
+        }
 
         // Probe duration so we can compute progress as out_time / duration.
         let duration_sec = ffprobe_duration(&self.handle, &spec.input_path).await.ok();
@@ -278,9 +318,20 @@ fn build_args(spec: &JobSpec, cfg: &FfmpegPresetConfig, output: &PathBuf) -> Vec
         "error".into(),
         "-progress".into(),
         "pipe:1".into(),
-        "-i".into(),
-        spec.input_path.to_string_lossy().into_owned(),
     ];
+
+    // Fast seek placed *before* the input for large-file performance.
+    // Placed after -progress flags but before -i to trigger container seek.
+    if let Some(ss) = cfg.trim_start_sec {
+        args.extend(["-ss".into(), format!("{ss:.3}")]);
+    }
+
+    args.extend(["-i".into(), spec.input_path.to_string_lossy().into_owned()]);
+
+    // Duration cap placed after -i (output-side, frame-accurate).
+    if let Some(t) = cfg.trim_duration_sec {
+        args.extend(["-t".into(), format!("{t:.3}")]);
+    }
 
     // Video options
     if matches!(spec.kind, JobKind::Video) {
@@ -303,23 +354,38 @@ fn build_args(spec: &JobSpec, cfg: &FfmpegPresetConfig, output: &PathBuf) -> Vec
         }
     }
 
-    // Audio options (apply to both video + audio jobs since video carries audio)
-    if let Some(c) = &cfg.audio_codec {
-        args.extend(["-c:a".into(), c.clone()]);
-    }
-    if let Some(b) = &cfg.audio_bitrate {
-        args.extend(["-b:a".into(), b.clone()]);
-    }
-    if let Some(sr) = cfg.sample_rate {
-        args.extend(["-ar".into(), sr.to_string()]);
-    }
-    if let Some(ch) = cfg.channels {
-        args.extend(["-ac".into(), ch.to_string()]);
+    // Frame-extraction / thumbnail: stop after N video frames and drop audio.
+    if let Some(n) = cfg.vframes {
+        args.extend(["-vframes".into(), n.to_string()]);
+        args.extend(["-an".into()]);
     }
 
-    // Audio-only outputs: drop video track to avoid attached cover-art issues.
-    if matches!(spec.kind, JobKind::Audio) {
-        args.extend(["-vn".into()]);
+    // Audio options (apply to both video + audio jobs since video carries audio).
+    // Skip if vframes mode (no audio track needed for thumbnails).
+    if cfg.vframes.is_none() {
+        if let Some(c) = &cfg.audio_codec {
+            args.extend(["-c:a".into(), c.clone()]);
+        }
+        if let Some(b) = &cfg.audio_bitrate {
+            args.extend(["-b:a".into(), b.clone()]);
+        }
+        if let Some(sr) = cfg.sample_rate {
+            args.extend(["-ar".into(), sr.to_string()]);
+        }
+        if let Some(ch) = cfg.channels {
+            args.extend(["-ac".into(), ch.to_string()]);
+        }
+        // EBU R128 loudness normalisation. Incompatible with codec copy.
+        if cfg.normalize_audio {
+            let ac = cfg.audio_codec.as_deref().unwrap_or("");
+            if ac != "copy" {
+                args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
+            }
+        }
+        // Audio-only outputs: drop video track to avoid attached cover-art issues.
+        if matches!(spec.kind, JobKind::Audio) {
+            args.extend(["-vn".into()]);
+        }
     }
 
     for extra in &cfg.extra_args {
@@ -328,6 +394,148 @@ fn build_args(spec: &JobSpec, cfg: &FfmpegPresetConfig, output: &PathBuf) -> Vec
 
     args.push(output.to_string_lossy().into_owned());
     args
+}
+
+// ---------------------------------------------------------------------------
+// Two-pass GIF encoder  (Fase 13)
+// ---------------------------------------------------------------------------
+
+/// Encode a video file to an optimised GIF using FFmpeg's two-pass
+/// `palettegen` / `paletteuse` filter pair.
+///
+/// Pass 1 analyses the video and writes an optimal 256-colour palette PNG to
+/// a temporary file. Pass 2 encodes the GIF using that palette. The approach
+/// produces dramatically better colour fidelity and dithering than naively
+/// piping video through a GIF encoder in a single pass.
+///
+/// A temporary file is created in the same directory as the output so that
+/// both the app process and FFmpeg can access it without cross-filesystem
+/// rename issues. It is cleaned up after pass 2 regardless of outcome.
+async fn convert_gif_two_pass(
+    handle: &AppHandle,
+    spec: JobSpec,
+    cfg: FfmpegPresetConfig,
+    progress: ProgressSink,
+    cancel: CancellationToken,
+) -> Result<ConversionOutput, ConversionError> {
+    ensure_parent_dir(&spec.output_path)?;
+
+    let bytes_in = std::fs::metadata(&spec.input_path).map(|m| m.len()).unwrap_or(0);
+    let fps = cfg.gif_fps.unwrap_or(10).clamp(1, 50);
+    let scale = match (cfg.max_width, cfg.max_height) {
+        (Some(w), _) => format!("scale={w}:-1:flags=lanczos"),
+        (_, Some(h)) => format!("scale=-1:{h}:flags=lanczos"),
+        _ => "scale=480:-1:flags=lanczos".into(),
+    };
+
+    // Create palette temp file next to the output.
+    let palette_path = {
+        let dir = spec.output_path.parent().unwrap_or(std::path::Path::new("."));
+        let stem = spec.output_path.file_stem().and_then(|s| s.to_str()).unwrap_or("gif");
+        dir.join(format!("{stem}.palette.tmp.png"))
+    };
+
+    // Pass 1: generate palette.
+    progress.send(0.05, Some("Generating palette (pass 1)…".into()), None);
+    {
+        let vf1 = format!("fps={fps},{scale},palettegen");
+        let pass1_args: Vec<String> = vec![
+            "-y".into(), "-hide_banner".into(), "-loglevel".into(), "error".into(),
+            "-i".into(), spec.input_path.to_string_lossy().into_owned(),
+            "-vf".into(), vf1,
+            palette_path.to_string_lossy().into_owned(),
+        ];
+        run_ffmpeg_simple(handle, pass1_args, &cancel).await.map_err(|e| {
+            let _ = std::fs::remove_file(&palette_path);
+            e
+        })?;
+    }
+
+    if cancel.is_cancelled() {
+        let _ = std::fs::remove_file(&palette_path);
+        return Err(ConversionError::Cancelled);
+    }
+
+    // Pass 2: encode GIF using palette.
+    progress.send(0.5, Some("Encoding GIF (pass 2)…".into()), None);
+    {
+        let tmp_out = tmp_output_path(&spec.output_path);
+        let lavfi = format!(
+            "fps={fps},{scale} [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5"
+        );
+        let pass2_args: Vec<String> = vec![
+            "-y".into(), "-hide_banner".into(), "-loglevel".into(), "error".into(),
+            "-i".into(), spec.input_path.to_string_lossy().into_owned(),
+            "-i".into(), palette_path.to_string_lossy().into_owned(),
+            "-lavfi".into(), lavfi,
+            tmp_out.to_string_lossy().into_owned(),
+        ];
+        let result = run_ffmpeg_simple(handle, pass2_args, &cancel).await;
+        let _ = std::fs::remove_file(&palette_path);
+
+        if cancel.is_cancelled() {
+            let _ = std::fs::remove_file(&tmp_out);
+            return Err(ConversionError::Cancelled);
+        }
+        result?;
+
+        std::fs::rename(&tmp_out, &spec.output_path)
+            .map_err(|e| ConversionError::Tool(format!("rename: {e}")))?;
+    }
+
+    let bytes_out = std::fs::metadata(&spec.output_path).map(|m| m.len()).unwrap_or(0);
+    progress.send(1.0, Some("Done".into()), Some(0));
+
+    Ok(ConversionOutput {
+        output_path: spec.output_path,
+        bytes_in,
+        bytes_out,
+        output_is_dir: false,
+    })
+}
+
+/// Spawn an FFmpeg sidecar with the given args, wait for exit, and return an
+/// error if the process exits non-zero. Does not track progress — suitable
+/// for short passes like palettegen.
+async fn run_ffmpeg_simple(
+    handle: &AppHandle,
+    args: Vec<String>,
+    cancel: &CancellationToken,
+) -> Result<(), ConversionError> {
+    use tauri_plugin_shell::process::CommandEvent;
+
+    let shell = handle.shell();
+    let cmd = shell
+        .sidecar("ffmpeg")
+        .map_err(|_| ConversionError::ToolMissing { tool: "ffmpeg" })?;
+    let (mut rx, child) = cmd
+        .args(args)
+        .spawn()
+        .map_err(|e| ConversionError::Tool(format!("ffmpeg spawn: {e}")))?;
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                let _ = child.kill();
+                return Err(ConversionError::Cancelled);
+            }
+            ev = rx.recv() => match ev {
+                Some(CommandEvent::Terminated(payload)) => {
+                    if payload.code != Some(0) {
+                        return Err(ConversionError::Tool(format!(
+                            "ffmpeg exited with code {:?}", payload.code
+                        )));
+                    }
+                    break;
+                }
+                Some(_) | None => {
+                    if rx.is_closed() { break; }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Run `ffprobe` to get the input duration in seconds.

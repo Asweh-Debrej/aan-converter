@@ -1,4 +1,5 @@
-//! Archive converter: compress and extract ZIP, TAR.GZ, and TAR.ZST archives.
+//! Archive converter: compress and extract ZIP, TAR.GZ, TAR.ZST, and 7Z archives.
+//! RAR, LZH, CAB, and ISO files are extracted via a system-installed 7-Zip binary.
 //!
 //! ## Security
 //! All extraction paths are validated with [`crate::security::paths::safe_join`]
@@ -7,8 +8,13 @@
 //! ## Supported operations
 //! - `compress`: build an archive from `input_path` (directory) or multiple
 //!   files provided via `spec.extra_inputs`.  Output format is derived from the
-//!   output file extension: `.zip`, `.tar.gz`, `.tar.zst`.
+//!   output file extension: `.zip`, `.tar.gz`, `.tar.zst`, `.7z`.
 //! - `extract`: unpack any supported archive into `output_path` (a directory).
+//!
+//! ## Tool requirements
+//! 7Z archives are handled by the pure-Rust `sevenz-rust` crate and require no
+//! external tool.  RAR / LZH / CAB / ISO extraction requires a system-installed
+//! `7z` or `7za` binary (7-Zip, <https://www.7-zip.org/>).
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Seek};
@@ -34,10 +40,10 @@ pub struct ArchivePresetConfig {
     /// "compress" or "extract".
     #[serde(default = "default_operation")]
     pub operation: String,
-    /// Archive format for compress: "zip", "tar.gz", "tar.zst".
+    /// Archive format for compress: "zip", "tar.gz", "tar.zst", "7z".
     #[serde(default = "default_archive_format")]
     pub format: String,
-    /// ZIP/Deflate compression level 0–9.  Ignored for tar.*.
+    /// ZIP/Deflate compression level 0–9.  Ignored for tar.* and 7z.
     #[serde(default = "default_level")]
     pub level: u32,
 }
@@ -67,7 +73,12 @@ impl ArchiveConverter {
 }
 
 /// Recognised archive extensions for extraction.
-const ARCHIVE_EXTS: &[&str] = &["zip", "gz", "bz2", "xz", "zst", "tar"];
+const ARCHIVE_EXTS: &[&str] = &[
+    // Pure-Rust handlers
+    "zip", "gz", "bz2", "xz", "zst", "tar", "7z",
+    // Requires system 7-Zip
+    "rar", "lzh", "cab", "iso",
+];
 
 #[async_trait]
 impl Converter for ArchiveConverter {
@@ -145,6 +156,8 @@ fn extract_archive(
     let bytes_out = match ext.as_str() {
         "zip" => extract_zip(input, output_dir, cancel)?,
         "gz" | "bz2" | "xz" | "zst" | "tar" => extract_tar(input, output_dir, cancel)?,
+        "7z" => extract_7z(input, output_dir, cancel)?,
+        "rar" | "lzh" | "cab" | "iso" => extract_via_7z_cli(input, output_dir)?,
         other => return Err(ConversionError::Other(format!("Unsupported archive: .{other}"))),
     };
 
@@ -304,6 +317,7 @@ fn compress_archive(
         "zip" => compress_zip(&sources, output, cfg.level, cancel)?,
         "tar.gz" => compress_tar_gz(&sources, output, cancel)?,
         "tar.zst" => compress_tar_zst(&sources, output, cancel)?,
+        "7z" => compress_7z(&sources, output, cancel)?,
         other => return Err(ConversionError::Other(format!("Unsupported archive format: {other}"))),
     };
 
@@ -413,6 +427,109 @@ fn compress_tar_zst(
     zst.finish()
         .map_err(|e| ConversionError::Other(format!("zstd finish: {e}")))?;
     Ok(output.metadata().map(|m| m.len()).unwrap_or(0))
+}
+
+// ---------------------------------------------------------------------------
+// 7Z (pure Rust via sevenz-rust)
+// ---------------------------------------------------------------------------
+
+fn extract_7z(
+    input: &Path,
+    output_dir: &Path,
+    _cancel: CancellationToken,
+) -> Result<u64, ConversionError> {
+    std::fs::create_dir_all(output_dir)?;
+    sevenz_rust::decompress(
+        std::io::BufReader::new(File::open(input)?),
+        output_dir,
+    )
+    .map_err(|e| ConversionError::Other(format!("7z extract: {e}")))?;
+
+    let bytes_out = walkdir::WalkDir::new(output_dir)
+        .min_depth(1)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum();
+    Ok(bytes_out)
+}
+
+fn compress_7z(
+    sources: &[PathBuf],
+    output: &Path,
+    cancel: CancellationToken,
+) -> Result<u64, ConversionError> {
+    let mut writer = sevenz_rust::SevenZWriter::create(output)
+        .map_err(|e| ConversionError::Other(format!("7z create: {e}")))?;
+
+    for src in sources {
+        if cancel.is_cancelled() {
+            return Err(ConversionError::Cancelled);
+        }
+        writer
+            .push_source_path(src, |_| true)
+            .map_err(|e| ConversionError::Other(format!("7z add {}: {e}", src.display())))?;
+    }
+
+    writer
+        .finish()
+        .map_err(|e| ConversionError::Other(format!("7z finish: {e}")))?;
+    Ok(output.metadata().map(|m| m.len()).unwrap_or(0))
+}
+
+// ---------------------------------------------------------------------------
+// RAR / LZH / CAB / ISO via system 7-Zip CLI
+// ---------------------------------------------------------------------------
+
+/// Locate the system-installed 7-Zip binary (`7z` or `7za`).
+fn find_7z_binary() -> Option<std::path::PathBuf> {
+    let fallbacks: &[&str] = &[
+        r"C:\Program Files\7-Zip",
+        r"C:\Program Files (x86)\7-Zip",
+        "/usr/bin",
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+    ];
+    crate::util::system_tools::find_system_tool("7z", fallbacks)
+        .or_else(|| crate::util::system_tools::find_system_tool("7za", fallbacks))
+}
+
+fn extract_via_7z_cli(
+    input: &Path,
+    output_dir: &Path,
+) -> Result<u64, ConversionError> {
+    let seven_z = find_7z_binary().ok_or_else(|| ConversionError::Other(
+        "7-Zip is required to extract this archive format. \
+         Install it from https://www.7-zip.org/download.html \
+         (Windows) or via your package manager (Linux/macOS).".into()
+    ))?;
+
+    std::fs::create_dir_all(output_dir)?;
+
+    let output_flag = format!("-o{}", output_dir.to_string_lossy());
+    let status = std::process::Command::new(&seven_z)
+        .args(["x", &input.to_string_lossy(), &output_flag, "-y"])
+        .status()
+        .map_err(|e| ConversionError::Other(format!("7z launch failed: {e}")))?;
+
+    if !status.success() {
+        return Err(ConversionError::Other(format!(
+            "7z extraction failed with exit code {}",
+            status.code().unwrap_or(-1)
+        )));
+    }
+
+    let bytes_out = walkdir::WalkDir::new(output_dir)
+        .min_depth(1)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum();
+    Ok(bytes_out)
 }
 
 #[cfg(test)]

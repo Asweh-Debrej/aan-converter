@@ -221,6 +221,9 @@ pub fn classify_by_extension(ext: &str) -> Option<JobKind> {
         | "jxl"
         // RAW camera
         | "cr2" | "nef" | "arw" | "dng" | "raf" | "rw2" | "orf" | "raw"
+        // Additional RAW cameras (Phase 22)
+        | "cr3" | "pef" | "srw" | "iiq" | "fff" | "3fr" | "mrw" | "x3f"
+        | "erf" | "kdc" | "dcr" | "k25" | "mef" | "mos" | "sr2" | "srf"
         // Apple image container (HEVC-compressed)
         | "heic" | "heif"
         // Photoshop
@@ -229,13 +232,21 @@ pub fn classify_by_extension(ext: &str) -> Option<JobKind> {
         Some(JobKind::Image)
     } else if matches!(ext, "pdf") {
         Some(JobKind::Pdf)
-    } else if matches!(ext, "zip" | "tar" | "gz" | "bz2" | "xz" | "zst") {
+    } else if matches!(ext, "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "lzh" | "cab" | "iso") {
         Some(JobKind::Archive)
-    } else if matches!(ext, "ttf" | "otf" | "woff" | "woff2") {
+    } else if matches!(ext, "ttf" | "otf" | "woff" | "woff2" | "eot") {
         Some(JobKind::Font)
-    } else if matches!(ext, "xlsx" | "xls" | "ods" | "csv" | "tsv") {
+    } else if matches!(ext, "xlsx" | "xlsm" | "xls" | "ods" | "csv" | "tsv") {
         Some(JobKind::Spreadsheet)
-    } else if matches!(ext, "md" | "markdown" | "rst" | "docx" | "odt" | "epub" | "html" | "htm") {
+    } else if matches!(ext, "ppt" | "pptx" | "pptm" | "odp" | "key" | "pps" | "ppsx" | "potx" | "sda") {
+        Some(JobKind::Presentation)
+    } else if matches!(ext, "epub" | "mobi" | "azw" | "azw3" | "azw4" | "fb2" | "lit" | "chm" | "cbr" | "cbz" | "pdb" | "htmlz" | "djvu") {
+        Some(JobKind::Ebook)
+    } else if matches!(ext, "ai" | "eps" | "emf" | "wmf" | "svgz") {
+        // Note: "svg" classified as Image above (rasterisation via image_native).
+        // ai/eps/emf/wmf/svgz → Vector (requires Inkscape)
+        Some(JobKind::Vector)
+    } else if matches!(ext, "md" | "markdown" | "rst" | "docx" | "odt" | "html" | "htm") {
         Some(JobKind::Document)
     } else {
         classify_av(ext)
@@ -280,10 +291,21 @@ mod tests {
         // New kinds
         assert_eq!(classify_by_extension("pdf"),  Some(JobKind::Pdf));
         assert_eq!(classify_by_extension("zip"),  Some(JobKind::Archive));
+        assert_eq!(classify_by_extension("7z"),   Some(JobKind::Archive));
+        assert_eq!(classify_by_extension("rar"),  Some(JobKind::Archive));
         assert_eq!(classify_by_extension("ttf"),  Some(JobKind::Font));
         assert_eq!(classify_by_extension("woff"), Some(JobKind::Font));
+        assert_eq!(classify_by_extension("eot"),  Some(JobKind::Font));
         assert_eq!(classify_by_extension("xlsx"), Some(JobKind::Spreadsheet));
+        assert_eq!(classify_by_extension("xlsm"), Some(JobKind::Spreadsheet));
         assert_eq!(classify_by_extension("csv"),  Some(JobKind::Spreadsheet));
+        assert_eq!(classify_by_extension("pptx"), Some(JobKind::Presentation));
+        assert_eq!(classify_by_extension("odp"),  Some(JobKind::Presentation));
+        assert_eq!(classify_by_extension("epub"), Some(JobKind::Ebook));
+        assert_eq!(classify_by_extension("mobi"), Some(JobKind::Ebook));
+        assert_eq!(classify_by_extension("cbz"),  Some(JobKind::Ebook));
+        assert_eq!(classify_by_extension("ai"),   Some(JobKind::Vector));
+        assert_eq!(classify_by_extension("eps"),  Some(JobKind::Vector));
         assert_eq!(classify_by_extension("md"),   Some(JobKind::Document));
         assert_eq!(classify_by_extension("docx"), Some(JobKind::Document));
         // Unknown

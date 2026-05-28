@@ -55,6 +55,19 @@ pub struct DocumentPresetConfig {
     /// Extra arguments forwarded verbatim to Pandoc, e.g. ["--wrap=none"].
     #[serde(default)]
     pub extra_args: Vec<String>,
+
+    // ---- Fase 17: Extended document options ----
+    /// Depth of headings included in the table of contents (1-6).
+    /// Only used when `toc` is true. Corresponds to `--toc-depth=N`.
+    #[serde(default)]
+    pub toc_depth: Option<u32>,
+    /// Number section headings (`--number-sections`).
+    #[serde(default)]
+    pub number_sections: bool,
+    /// Path to a BibTeX `.bib` bibliography file for citation processing
+    /// via Pandoc citeproc (`--bibliography=<path>`).
+    #[serde(default)]
+    pub bibliography: Option<String>,
 }
 
 fn default_from() -> String { "markdown".into() }
@@ -69,6 +82,9 @@ impl Default for DocumentPresetConfig {
             toc: false,
             standalone: true,
             extra_args: Vec::new(),
+            toc_depth: None,
+            number_sections: false,
+            bibliography: None,
         }
     }
 }
@@ -129,6 +145,23 @@ impl Converter for PandocConverter {
         }
         if cfg.toc {
             args.push("--toc".into());
+            if let Some(depth) = cfg.toc_depth {
+                args.push(format!("--toc-depth={depth}"));
+            }
+        }
+        if cfg.number_sections {
+            args.push("--number-sections".into());
+        }
+        if let Some(ref bib) = cfg.bibliography {
+            // Only pass the bibliography if the path exists to avoid a
+            // misleading Pandoc error about a missing file.
+            let bib_path = std::path::Path::new(bib);
+            if bib_path.exists() {
+                args.push(format!("--bibliography={bib}"));
+                args.push("--citeproc".into());
+            } else {
+                warn!(path = %bib, "Bibliography file not found; skipping --bibliography");
+            }
         }
         for extra in &cfg.extra_args {
             // Guard against argument injection: only accept args starting with '-'.

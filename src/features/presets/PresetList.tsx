@@ -21,6 +21,9 @@ import {
   Upload,
   Video,
   X,
+  BookOpen,
+  MonitorPlay,
+  Spline,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -56,6 +59,9 @@ const ICONS: Record<JobKind, React.ReactNode> = {
   archive: <Archive className="h-4 w-4" />,
   font: <Type className="h-4 w-4" />,
   spreadsheet: <FileSpreadsheet className="h-4 w-4" />,
+  presentation: <MonitorPlay className="h-4 w-4" />,
+  ebook: <BookOpen className="h-4 w-4" />,
+  vector: <Spline className="h-4 w-4" />,
 };
 
 const KIND_LABELS: Record<JobKind, string> = {
@@ -67,6 +73,9 @@ const KIND_LABELS: Record<JobKind, string> = {
   archive: 'Archive',
   font: 'Font',
   spreadsheet: 'Spreadsheet',
+  presentation: 'Presentation',
+  ebook: 'Ebook',
+  vector: 'Vector',
 };
 
 const COLLAPSED_STORAGE_KEY = 'preset-groups-collapsed';
@@ -219,7 +228,7 @@ export function PresetList() {
       (acc[k] ??= []).push(p);
       return acc;
     },
-    { image: [], video: [], audio: [], document: [], pdf: [], archive: [], font: [], spreadsheet: [] }
+    { image: [], video: [], audio: [], document: [], pdf: [], archive: [], font: [], spreadsheet: [], presentation: [], ebook: [], vector: [] }
   );
 
   // Filtered presets for search mode

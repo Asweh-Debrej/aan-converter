@@ -9,6 +9,8 @@ import {
   getPresetsForKind,
   isArchiveCompressPreset,
   isLatexPreset,
+  isMultiInputPreset,
+  isPdfMergePreset,
   kindMatchesPreset,
 } from '../lib/utils';
 import type { PresetRow } from '../lib/types';
@@ -114,11 +116,31 @@ describe('getPresetFormatHint', () => {
   it('returns archive-extract hint when operation is extract', () => {
     const p = makePreset({ kind: 'archive', config_json: '{"operation":"extract"}' });
     expect(getPresetFormatHint(p)).toContain('ZIP');
+    expect(getPresetFormatHint(p)).toContain('7Z');
+    expect(getPresetFormatHint(p)).toContain('RAR');
   });
 
   it('returns pdf hint for pdf-to-images direction', () => {
     const p = makePreset({ kind: 'pdf', config_json: '{"direction":"to_images"}' });
     expect(getPresetFormatHint(p)).toContain('PDF');
+  });
+
+  it('returns hint for presentation kind', () => {
+    const p = makePreset({ kind: 'presentation', config_json: '{"target_format":"pdf"}' });
+    expect(getPresetFormatHint(p)).toContain('PPTX');
+    expect(getPresetFormatHint(p)).toContain('LibreOffice');
+  });
+
+  it('returns hint for ebook kind', () => {
+    const p = makePreset({ kind: 'ebook', config_json: '{"target_format":"epub"}' });
+    expect(getPresetFormatHint(p)).toContain('EPUB');
+    expect(getPresetFormatHint(p)).toContain('Calibre');
+  });
+
+  it('returns hint for vector kind', () => {
+    const p = makePreset({ kind: 'vector', config_json: '{"target_format":"png"}' });
+    expect(getPresetFormatHint(p)).toContain('SVG');
+    expect(getPresetFormatHint(p)).toContain('Inkscape');
   });
 });
 
@@ -183,6 +205,24 @@ describe('kindMatchesPreset', () => {
   it('returns true when preset is null', () => {
     expect(kindMatchesPreset('audio', null)).toBe(true);
   });
+
+  it('returns true for presentation kind matching presentation preset', () => {
+    const p = makePreset({ kind: 'presentation', config_json: '{"target_format":"pdf"}' });
+    expect(kindMatchesPreset('presentation', p)).toBe(true);
+    expect(kindMatchesPreset('image', p)).toBe(false);
+  });
+
+  it('returns true for ebook kind matching ebook preset', () => {
+    const p = makePreset({ kind: 'ebook', config_json: '{"target_format":"epub"}' });
+    expect(kindMatchesPreset('ebook', p)).toBe(true);
+    expect(kindMatchesPreset('document', p)).toBe(false);
+  });
+
+  it('returns true for vector kind matching vector preset', () => {
+    const p = makePreset({ kind: 'vector', config_json: '{"target_format":"png"}' });
+    expect(kindMatchesPreset('vector', p)).toBe(true);
+    expect(kindMatchesPreset('image', p)).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -212,5 +252,51 @@ describe('getPresetsForKind', () => {
   it('returns empty array when nothing matches', () => {
     const result = getPresetsForKind([imagePreset, videoPreset], 'audio');
     expect(result).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// isPdfMergePreset / isMultiInputPreset
+// ---------------------------------------------------------------------------
+
+describe('isPdfMergePreset', () => {
+  it('returns true for pdf presets with direction merge_pdf', () => {
+    const p = makePreset({ kind: 'pdf', config_json: '{"direction":"merge_pdf"}' });
+    expect(isPdfMergePreset(p)).toBe(true);
+  });
+
+  it('returns false for pdf presets with other directions', () => {
+    const p = makePreset({ kind: 'pdf', config_json: '{"direction":"to_pdf"}' });
+    expect(isPdfMergePreset(p)).toBe(false);
+  });
+
+  it('returns false for non-pdf presets', () => {
+    const p = makePreset({ kind: 'image', config_json: '{"format":"png"}' });
+    expect(isPdfMergePreset(p)).toBe(false);
+  });
+
+  it('returns false for null', () => {
+    expect(isPdfMergePreset(null)).toBe(false);
+  });
+});
+
+describe('isMultiInputPreset', () => {
+  it('returns true for archive-compress presets', () => {
+    const p = makePreset({ kind: 'archive', config_json: '{"operation":"compress"}' });
+    expect(isMultiInputPreset(p)).toBe(true);
+  });
+
+  it('returns true for pdf merge presets', () => {
+    const p = makePreset({ kind: 'pdf', config_json: '{"direction":"merge_pdf"}' });
+    expect(isMultiInputPreset(p)).toBe(true);
+  });
+
+  it('returns false for single-file presets', () => {
+    const p = makePreset({ kind: 'image', config_json: '{"format":"webp"}' });
+    expect(isMultiInputPreset(p)).toBe(false);
+  });
+
+  it('returns false for null', () => {
+    expect(isMultiInputPreset(null)).toBe(false);
   });
 });

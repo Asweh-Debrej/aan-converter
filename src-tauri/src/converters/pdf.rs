@@ -106,6 +106,11 @@ impl Converter for PdfConverter {
             "to_images" => {
                 ext_lower(&spec.input_path).as_deref() == Some("pdf")
             }
+            // merge_pdf: primary input and all extra_inputs must be PDF.
+            "merge_pdf" => {
+                let all_pdfs = |p: &PathBuf| ext_lower(p).as_deref() == Some("pdf");
+                all_pdfs(&spec.input_path) && spec.extra_inputs.iter().all(all_pdfs)
+            }
             _ => false,
         }
     }
@@ -121,6 +126,7 @@ impl Converter for PdfConverter {
         match cfg.direction.as_str() {
             "to_pdf" => convert_image_to_pdf(spec, sink, cancel, cfg).await,
             "to_images" => convert_pdf_to_images(spec, sink, cancel, cfg, &self.handle).await,
+            "merge_pdf" => merge_pdfs(spec, sink, cancel, cfg, &self.handle).await,
             other => Err(ConversionError::Other(format!("Unknown PDF direction: {other}"))),
         }
     }
@@ -384,6 +390,140 @@ async fn convert_pdf_to_images(
         bytes_out,
         output_is_dir: true,
     })
+}
+
+// ---------------------------------------------------------------------------
+// PDF → PDF merge  (Fase 12)
+// ---------------------------------------------------------------------------
+
+/// Merge multiple PDF files into one by rendering each page to a raster image
+/// and assembling them into a new PDF with the pure-Rust writer.
+///
+/// All input PDFs (primary + `extra_inputs`) are processed in order. Page
+/// quality is controlled by the `dpi` field (default 150 dpi) and `quality`
+/// (JPEG quality, default 90).
+///
+/// Note: re-rendering preserves visual fidelity but produces a larger file
+/// than a structural merge. Text PDFs should use a high DPI (300+) to keep
+/// content readable. This approach requires no external dependencies beyond
+/// the bundled pdfium library.
+async fn merge_pdfs(
+    spec: JobSpec,
+    sink: ProgressSink,
+    cancel: CancellationToken,
+    cfg: PdfPresetConfig,
+    handle: &AppHandle,
+) -> Result<ConversionOutput, ConversionError> {
+    let lib_path = find_pdfium_library(handle)?;
+
+    // Collect all inputs: primary first, then extras.
+    let mut inputs: Vec<PathBuf> = vec![spec.input_path.clone()];
+    inputs.extend_from_slice(&spec.extra_inputs);
+
+    let dpi = cfg.dpi;
+    let quality = cfg.quality;
+    let page_size = cfg.page_size.clone();
+    let bytes_in: u64 = inputs.iter().map(|p| p.metadata().map(|m| m.len()).unwrap_or(0)).sum();
+
+    let output_path = spec.output_path.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        render_all_pdf_pages_for_merge(&inputs, &lib_path, dpi, quality, &page_size, cancel, sink)
+    })
+    .await
+    .map_err(|e| ConversionError::Other(format!("PDF merge task panicked: {e}")))?;
+
+    let pdf_bytes = result?;
+    let bytes_out = pdf_bytes.len() as u64;
+
+    atomic_write(&output_path, &pdf_bytes)?;
+
+    Ok(ConversionOutput {
+        output_path,
+        bytes_in,
+        bytes_out,
+        output_is_dir: false,
+    })
+}
+
+/// Render every page from every input PDF, re-encode as JPEG, then assemble
+/// them into a single PDF using the minimal PDF 1.4 writer.
+fn render_all_pdf_pages_for_merge(
+    inputs: &[PathBuf],
+    lib: &Path,
+    dpi: f32,
+    quality: u8,
+    page_size: &str,
+    cancel: CancellationToken,
+    sink: ProgressSink,
+) -> Result<Vec<u8>, ConversionError> {
+    use pdfium_render::prelude::*;
+
+    let pdfium = Pdfium::new(
+        Pdfium::bind_to_library(lib)
+            .map_err(|_| ConversionError::ToolMissing { tool: "pdfium" })?,
+    );
+
+    // Count total pages for progress reporting.
+    let total_pages: usize = inputs.iter().map(|p| {
+        pdfium.load_pdf_from_file(p, None).map(|d| d.pages().len() as usize).unwrap_or(0)
+    }).sum();
+
+    let mut pages: Vec<EncodedPage> = Vec::with_capacity(total_pages);
+    let mut done = 0usize;
+
+    for pdf_path in inputs {
+        if cancel.is_cancelled() {
+            return Err(ConversionError::Cancelled);
+        }
+
+        let doc = pdfium
+            .load_pdf_from_file(pdf_path, None)
+            .map_err(|e| ConversionError::Other(format!("Open {}: {e}", pdf_path.display())))?;
+
+        for (i, page) in doc.pages().iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(ConversionError::Cancelled);
+            }
+
+            let px_w = (((page.width().value) / 72.0) * dpi) as u32;
+            let px_h = (((page.height().value) / 72.0) * dpi) as u32;
+            let px_w = px_w.max(1);
+            let px_h = px_h.max(1);
+
+            let render = page
+                .render_with_config(
+                    &PdfRenderConfig::new()
+                        .set_target_width(px_w as i32)
+                        .set_target_height(px_h as i32),
+                )
+                .map_err(|e| ConversionError::Other(format!("Render page {}: {e}", i + 1)))?
+                .as_image()
+                .map_err(|e| ConversionError::Other(format!("Page {} to image: {e}", i + 1)))?;
+
+            let rgb = render.to_rgb8();
+            let mut jpeg_buf = Vec::new();
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_buf, quality);
+            enc.encode_image(&rgb)
+                .map_err(|e| ConversionError::Other(format!("JPEG encode page {}: {e}", i + 1)))?;
+
+            pages.push(EncodedPage {
+                data: jpeg_buf,
+                is_jpeg: true,
+                width: px_w,
+                height: px_h,
+                components: 3,
+            });
+
+            done += 1;
+            let frac = (done as f64 / total_pages.max(1) as f64 * 0.9).clamp(0.05, 0.9);
+            sink.send(frac, Some(format!("Merging page {done}/{total_pages}")), None);
+        }
+    }
+
+    sink.send(0.92, Some("Writing merged PDF…".into()), None);
+    let pdf = build_pdf(&pages, page_size)?;
+    sink.send(1.0, Some("Done".into()), None);
+    Ok(pdf)
 }
 
 fn find_pdfium_library(handle: &AppHandle) -> Result<PathBuf, ConversionError> {

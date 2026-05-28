@@ -186,6 +186,9 @@ pub fn parse_kind(s: &str) -> Result<JobKind, String> {
         "archive" => Ok(JobKind::Archive),
         "font" => Ok(JobKind::Font),
         "spreadsheet" => Ok(JobKind::Spreadsheet),
+        "presentation" => Ok(JobKind::Presentation),
+        "ebook" => Ok(JobKind::Ebook),
+        "vector" => Ok(JobKind::Vector),
         other => Err(format!("Unknown preset kind: {other}")),
     }
 }
@@ -216,8 +219,12 @@ fn derive_extension_and_dir_flag(
             Ok((ext, false))
         }
         JobKind::Audio => {
+            // Read the `audio_codec` field (FFmpeg config key). Fall back to
+            // the legacy `codec` key for backwards-compatibility with older
+            // user-created presets that may have used that name.
             let ext = cfg
-                .get("codec")
+                .get("audio_codec")
+                .or_else(|| cfg.get("codec"))
                 .and_then(|v| v.as_str())
                 .map(audio_codec_to_ext)
                 .unwrap_or_else(|| "mp3".into());
@@ -236,16 +243,17 @@ fn derive_extension_and_dir_flag(
                 .get("direction")
                 .and_then(|v| v.as_str())
                 .unwrap_or("to_images");
-            if dir == "to_pdf" {
-                Ok(("pdf".into(), false))
-            } else {
-                // PDF→images writes into a directory.
-                let fmt = cfg
-                    .get("image_format")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("png")
-                    .to_string();
-                Ok((fmt, true))
+            match dir {
+                "to_pdf" | "merge_pdf" => Ok(("pdf".into(), false)),
+                _ => {
+                    // PDF→images writes into a directory.
+                    let fmt = cfg
+                        .get("image_format")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("png")
+                        .to_string();
+                    Ok((fmt, true))
+                }
             }
         }
         JobKind::Archive => {
@@ -261,6 +269,7 @@ fn derive_extension_and_dir_flag(
                 let ext = match fmt {
                     "tar.gz" => "tar.gz",
                     "tar.zst" => "tar.zst",
+                    "7z" => "7z",
                     _ => "zip",
                 };
                 Ok((ext.into(), false))
@@ -285,16 +294,61 @@ fn derive_extension_and_dir_flag(
                 .to_string();
             Ok((ext, false))
         }
+        JobKind::Presentation => {
+            let fmt = cfg
+                .get("target_format")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pdf")
+                .to_string();
+            // PNG export produces one image per slide, so output is a directory.
+            let is_dir = fmt == "png" || fmt == "jpg";
+            Ok((fmt, is_dir))
+        }
+        JobKind::Ebook => {
+            let ext = cfg
+                .get("target_format")
+                .and_then(|v| v.as_str())
+                .unwrap_or("epub")
+                .to_string();
+            Ok((ext, false))
+        }
+        JobKind::Vector => {
+            let ext = cfg
+                .get("target_format")
+                .and_then(|v| v.as_str())
+                .unwrap_or("png")
+                .to_string();
+            Ok((ext, false))
+        }
     }
 }
 
+/// Map an FFmpeg audio codec name (or short alias) to a suitable file
+/// extension. Both short names (used in some older presets) and full library
+/// codec names are handled so that user-created presets work correctly.
 fn audio_codec_to_ext(codec: &str) -> String {
     match codec {
-        "aac" => "m4a",
-        "vorbis" => "ogg",
-        "flac" => "flac",
-        "opus" => "opus",
-        "pcm_s16le" | "pcm_s24le" | "pcm_f32le" => "wav",
+        // AAC variants
+        "aac" | "libfdk_aac" => "m4a",
+        // ALAC (Apple Lossless) is stored in an m4a container
+        "alac" => "m4a",
+        // Vorbis
+        "vorbis" | "libvorbis" => "ogg",
+        // FLAC
+        "flac" | "libflac" => "flac",
+        // Opus
+        "opus" | "libopus" => "opus",
+        // PCM variants → WAV container
+        "pcm_s16le" | "pcm_s24le" | "pcm_f32le" | "pcm_s32le" => "wav",
+        // MP3
+        "libmp3lame" | "mp3" => "mp3",
+        // Windows Media Audio
+        "wmav2" => "wma",
+        // DTS / AC3
+        "dts" => "dts",
+        "ac3" | "eac3" => "ac3",
+        // AIFF
+        "pcm_s16be" | "aiff" => "aiff",
         _ => "mp3",
     }
     .into()
@@ -302,7 +356,7 @@ fn audio_codec_to_ext(codec: &str) -> String {
 
 fn pandoc_format_to_ext(fmt: &str) -> String {
     match fmt {
-        "markdown" | "gfm" | "commonmark" => "md",
+        "markdown" | "gfm" | "commonmark" | "markdown_strict" => "md",
         "docx" => "docx",
         "odt" => "odt",
         "epub" | "epub2" | "epub3" => "epub",
@@ -311,9 +365,17 @@ fn pandoc_format_to_ext(fmt: &str) -> String {
         "rst" => "rst",
         "org" => "org",
         "mediawiki" | "wiki" => "wiki",
-        "asciidoc" => "adoc",
+        "asciidoc" | "asciidoctor" => "adoc",
         "rtf" => "rtf",
         "textile" => "textile",
+        "docbook" | "docbook5" | "docbook4" => "dbk",
+        "jats" | "jats_archiving" | "jats_articleauthoring" => "xml",
+        "opml" => "opml",
+        "ipynb" => "ipynb",
+        "opendocument" => "fodt",
+        "haddock" => "hs",
+        "man" => "1",
+        "zimwiki" | "jira" | "xwiki" | "twiki" => "txt",
         _ => fmt,
     }
     .into()

@@ -61,13 +61,13 @@ export function getPresetFormatHint(preset: PresetRow | null): string {
 
   switch (preset.kind) {
     case 'image':
-      return 'Accepts: PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, SVG, HEIC, JXL, RAW (CR2, NEF, ARW, DNG), PSD, and more';
+      return 'Accepts: PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, ICO, SVG, HEIC, JXL, RAW (CR2, NEF, ARW, DNG, CR3, PEF, SRW, and more), PSD, and more';
     case 'video':
       return 'Accepts: MP4, MOV, MKV, WebM, AVI, M4V, WMV, TS, and most video formats';
     case 'audio':
       return 'Accepts: MP3, AAC, M4A, FLAC, WAV, OGG, Opus, WMA, and more';
     case 'document':
-      return 'Accepts: Markdown (.md), HTML, DOCX, ODT, RST, EPUB, and other text-based formats supported by Pandoc';
+      return 'Accepts: Markdown (.md), HTML, DOCX, ODT, RST, and other text-based formats supported by Pandoc';
     case 'pdf': {
       const direction = (cfg['direction'] as string | undefined) ?? 'to_images';
       if (direction === 'to_pdf') return 'Accepts: PNG, JPEG, WebP, BMP, TIFF images -- merges them into a PDF';
@@ -76,12 +76,18 @@ export function getPresetFormatHint(preset: PresetRow | null): string {
     case 'archive': {
       const op = (cfg['operation'] as string | undefined) ?? 'extract';
       if (op === 'compress') return 'Drop any files or folders to add them to the archive';
-      return 'Accepts: ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST archives';
+      return 'Accepts: ZIP, 7Z, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST, RAR, LZH, CAB, ISO archives';
     }
     case 'font':
-      return 'Accepts: TTF, OTF, WOFF font files';
+      return 'Accepts: TTF, OTF, WOFF, WOFF2, EOT font files';
     case 'spreadsheet':
-      return 'Accepts: XLSX, XLS, ODS, CSV, TSV spreadsheet files';
+      return 'Accepts: XLSX, XLSM, XLS, ODS, CSV, TSV spreadsheet files';
+    case 'presentation':
+      return 'Accepts: PPTX, PPT, PPTM, ODP, KEY, PPS, PPSX and other presentation formats (requires LibreOffice)';
+    case 'ebook':
+      return 'Accepts: EPUB, MOBI, AZW, AZW3, FB2, LIT, CHM, CBR, CBZ, DJVU and other ebook formats (requires Calibre)';
+    case 'vector':
+      return 'Accepts: SVG, SVGZ, AI, EPS, EMF, WMF vector files (requires Inkscape)';
     default:
       return 'Drop files to convert them.';
   }
@@ -95,6 +101,24 @@ export function isArchiveCompressPreset(preset: PresetRow | null): boolean {
   if (!preset || preset.kind !== 'archive') return false;
   const cfg = parseConfig(preset.config_json);
   return (cfg['operation'] as string | undefined) === 'compress';
+}
+
+/**
+ * Returns true when the preset expects multiple PDF inputs (PDF merge).
+ * The queue drop zone uses this to allow multiple file selections.
+ */
+export function isPdfMergePreset(preset: PresetRow | null): boolean {
+  if (!preset || preset.kind !== 'pdf') return false;
+  const cfg = parseConfig(preset.config_json);
+  return (cfg['direction'] as string | undefined) === 'merge_pdf';
+}
+
+/**
+ * Returns true when a preset supports multiple input files.
+ * Covers both archive compress and PDF merge modes.
+ */
+export function isMultiInputPreset(preset: PresetRow | null): boolean {
+  return isArchiveCompressPreset(preset) || isPdfMergePreset(preset);
 }
 
 // ---------------------------------------------------------------------------

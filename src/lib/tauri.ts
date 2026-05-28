@@ -18,6 +18,7 @@ import type {
   StatusEvent,
   SubmitJobInput,
   SubmitJobOutput,
+  SystemToolStatus,
 } from './types';
 
 export const tauri = {
@@ -47,6 +48,7 @@ export const tauri = {
   probeFile: (path: string) => tauriInvoke<FileProbe>('probe_file', { path }),
   checkFfmpegVersion: () => tauriInvoke<string>('check_ffmpeg_version'),
   checkPandocVersion: () => tauriInvoke<string>('check_pandoc_version'),
+  checkSystemTools: () => tauriInvoke<SystemToolStatus[]>('check_system_tools'),
 
   /**
    * Import an array of preset definitions (exported via the UI) into the

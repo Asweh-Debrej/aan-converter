@@ -36,14 +36,15 @@ To always save to a single folder, open **Settings** and set a
 | BMP (legacy compatibility) | Legacy applications that require uncompressed bitmaps |
 | TIFF (archival, with metadata) | Archival masters with EXIF metadata preserved |
 | ICO (app icon, 256 px) | Windows application icons |
+| ICNS (macOS app icon) | macOS application icon bundles |
+| EPS (print-ready) | PostScript wrapper for print workflows |
 | WebP thumbnail (256 px) | Small previews and thumbnails |
-| RAW camera -> JPEG | Quick JPEG develop from CR2, NEF, ARW, DNG, and other RAW files |
+| RAW camera -> JPEG | Quick JPEG develop from CR2, NEF, ARW, DNG, CR3, PEF, SRW, and other RAW files |
 | RAW camera -> TIFF | Archival TIFF develop from RAW files with metadata |
 | HEIC/HEIF -> JPEG | Convert iPhone photos to a share-friendly format |
 | HEIC/HEIF -> PNG | Lossless conversion from HEIC |
 | SVG -> PNG (96 dpi) | Rasterise SVG files for screen use |
 | SVG -> PNG (144 dpi) | Rasterise SVG at HiDPI / Retina resolution |
-| JPEG XL -> WebP | Convert modern JXL files to broadly-supported WebP |
 
 ### Video
 
@@ -59,6 +60,98 @@ To always save to a single folder, open **Settings** and set a
 | MP3 192 kbps | Universally compatible audio |
 | Opus 128 kbps | Small, modern audio for podcasts and chat |
 
+### Documents
+
+| Preset | Use it for |
+| ------ | ---------- |
+| Markdown -> HTML | Standalone HTML page from a Markdown file |
+| Markdown -> DOCX | Microsoft Word file from Markdown |
+| DOCX -> Markdown | Extract editable text from a Word document |
+| HTML -> Markdown | Convert web pages to plain Markdown |
+| Markdown -> EPUB | Create a simple ebook from Markdown |
+| Markdown -> PDF | PDF via LaTeX (requires a LaTeX installation) |
+| Markdown -> RST | reStructuredText for Python docs |
+| Markdown -> LaTeX | Raw .tex source from Markdown |
+| Markdown -> Man page | Unix manual page |
+| Document -> plain text | Strip formatting and extract text |
+| DOCX -> HTML | Standalone web page from a Word document |
+| HTML -> DOCX | Word file from a web page |
+| RST -> HTML | HTML from reStructuredText |
+| Markdown -> AsciiDoc | AsciiDoc format for technical documentation |
+
+### PDF
+
+| Preset | Use it for |
+| ------ | ---------- |
+| PDF -> PNG pages (150 dpi) | Render each page as a PNG image |
+| PDF -> JPEG pages (150 dpi) | Render each page as a JPEG image |
+| Images -> PDF (A4) | Merge images into an A4 PDF |
+| Images -> PDF (Letter) | Merge images into a US Letter PDF |
+
+### Archives
+
+| Preset | Use it for |
+| ------ | ---------- |
+| Extract | Unpack any supported archive |
+| ZIP (normal) | Create a standard ZIP with deflate compression |
+| TAR.GZ | Compressed tarball |
+| TAR.ZST | Fast-compress tarball (smaller, faster than GZ) |
+| 7Z (normal) | 7-Zip archive (good compression, pure Rust) |
+| RAR -> Extract | Extract RAR archives (requires 7-Zip installed) |
+
+### Fonts
+
+| Preset | Use it for |
+| ------ | ---------- |
+| Font -> WOFF1 | Legacy web font for older browsers |
+| Font -> WOFF2 | Modern web font (smallest, best supported) |
+| WOFF/WOFF2 -> TTF | Convert web font back to desktop TTF |
+| Font -> EOT | Legacy IE web font (rarely needed) |
+
+### Spreadsheets
+
+| Preset | Use it for |
+| ------ | ---------- |
+| XLSX/ODS -> CSV | Export spreadsheet data as CSV |
+| CSV -> XLSX | Create an Excel file from CSV |
+| CSV -> TSV | Tab-separated from comma-separated |
+| XLSX -> ODS | OpenDocument Spreadsheet (requires LibreOffice) |
+| ODS -> XLSX | Excel file from ODS (requires LibreOffice) |
+
+### Presentations
+
+> Requires LibreOffice. Install from <https://www.libreoffice.org/download/>.
+
+| Preset | Use it for |
+| ------ | ---------- |
+| PPTX -> PDF | Export slides as a PDF |
+| PPTX -> ODP | Convert to OpenDocument Presentation |
+| ODP -> PPTX | Convert to PowerPoint format |
+| PPTX -> PNG slides | Export each slide as a PNG image |
+
+### Ebooks
+
+> Requires Calibre. Install from <https://calibre-ebook.com/download>.
+
+| Preset | Use it for |
+| ------ | ---------- |
+| EPUB -> MOBI | Kindle-compatible ebook |
+| MOBI -> EPUB | Universal ebook from Kindle format |
+| EPUB -> PDF | Printable PDF from ebook |
+| CBR/CBZ -> EPUB | Comic book to reflowable ebook |
+| AZW/MOBI -> EPUB | Dedrm-free Kindle to EPUB |
+
+### Vector graphics
+
+> Requires Inkscape. Install from <https://inkscape.org/release/>.
+
+| Preset | Use it for |
+| ------ | ---------- |
+| SVG -> PNG (96 dpi) | Raster from vector at screen resolution |
+| SVG -> PNG (300 dpi) | High-resolution raster for print |
+| SVG -> PDF | PDF from vector artwork |
+| EPS -> SVG | Convert PostScript to editable SVG |
+
 ## Custom presets
 
 Click the **+** button at the top of the preset list to create your own
@@ -69,13 +162,33 @@ appear in the list alongside the built-ins and can be edited or deleted
 ## Supported input formats
 
 **Images**: PNG, JPEG, BMP, GIF, TIFF, ICO, HDR, TGA, PNM variants, EXR,
-WebP, AVIF, SVG, JPEG XL (JXL), and RAW camera files (CR2, NEF, ARW, DNG,
-RAF, RW2, ORF, RAW). HEIC and HEIF files are also supported via the FFmpeg
-sidecar.
+WebP, AVIF, SVG, JPEG XL (JXL), PSD, and RAW camera files: CR2, CR3, NEF,
+ARW, DNG, RAF, RW2, ORF, PEF, SRW, IIQ, FFF, 3FR, MRW, X3F, ERF, KDC, DCR,
+K25, MEF, MOS, SR2, SRF, and RAW. HEIC and HEIF files are supported via the
+FFmpeg sidecar.
 
 **Video**: MP4, MOV, MKV, WebM, AVI, WMV, FLV, TS, 3GP, and more.
 
-**Audio**: MP3, M4A, AAC, OGG, Opus, WAV, FLAC, WMA, APE, FLAC, and more.
+**Audio**: MP3, M4A, AAC, OGG, Opus, WAV, FLAC, WMA, APE, and more.
+
+**Documents** (Pandoc): MD, HTML, DOCX, ODT, RST, TXT, LaTeX, and more.
+
+**PDF**: Render pages to images, or assemble images into PDF.
+
+**Archives**: ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST, 7Z (pure Rust).
+RAR, LZH, CAB, ISO require 7-Zip to be installed.
+
+**Fonts**: TTF, OTF, WOFF, WOFF2, EOT.
+
+**Spreadsheets**: XLSX, XLSM, XLS, ODS, CSV, TSV.
+
+**Presentations** (LibreOffice required): PPT, PPTX, PPTM, ODP, KEY, PPS,
+PPSX, POTX, SDA.
+
+**Ebooks** (Calibre required): EPUB, MOBI, AZW, AZW3, AZW4, FB2, LIT, CHM,
+CBR, CBZ, PDB, HTMLZ, DJVU, TXT, HTML.
+
+**Vector graphics** (Inkscape required): SVG, SVGZ, AI, EPS, EMF, WMF.
 
 ## Cancelling and retrying
 

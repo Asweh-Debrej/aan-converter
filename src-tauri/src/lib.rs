@@ -164,6 +164,7 @@ pub fn run() {
             commands::settings::get_all_settings,
             commands::system::check_ffmpeg_version,
             commands::system::check_pandoc_version,
+            commands::system::check_system_tools,
             commands::fs::reveal_in_explorer,
             commands::fs::probe_file,
         ])
