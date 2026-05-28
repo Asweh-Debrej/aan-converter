@@ -70,7 +70,9 @@ pub struct DocumentPresetConfig {
     pub bibliography: Option<String>,
 }
 
-fn default_from() -> String { "markdown".into() }
+/// Empty string means "auto-detect from input file extension" (the `--from`
+/// flag is omitted and Pandoc infers the format itself).
+fn default_from() -> String { String::new() }
 fn default_to() -> String { "html".into() }
 fn default_true() -> bool { true }
 
@@ -135,11 +137,18 @@ impl Converter for PandocConverter {
             .unwrap_or(0);
 
         // Build the argument list.
-        let mut args: Vec<String> = vec![
-            "--from".into(), cfg.from_format.clone(),
-            "--to".into(), cfg.to_format.clone(),
-            "--output".into(), spec.output_path.to_string_lossy().to_string(),
-        ];
+        // Omit --from when from_format is empty so Pandoc auto-detects the
+        // input format from the file extension (handles binary formats like
+        // DOCX/ODT correctly without requiring the preset to hard-code it).
+        let mut args: Vec<String> = Vec::new();
+        if !cfg.from_format.is_empty() {
+            args.push("--from".into());
+            args.push(cfg.from_format.clone());
+        }
+        args.push("--to".into());
+        args.push(cfg.to_format.clone());
+        args.push("--output".into());
+        args.push(spec.output_path.to_string_lossy().to_string());
         if cfg.standalone {
             args.push("--standalone".into());
         }
@@ -270,6 +279,17 @@ fn enrich_pandoc_error(stderr: &str, to_format: &str) -> String {
         );
     }
 
+    // Binary format read with wrong --from (e.g. --from markdown on a DOCX).
+    if stderr_lower.contains("expected text") || stderr_lower.contains("binary data") {
+        return format!(
+            "Pandoc could not read the input as a text format. \
+             The file appears to be a binary document (e.g. DOCX, ODT). \
+             Make sure the preset's \"from format\" field is set correctly \
+             (leave it empty to let Pandoc auto-detect from the file extension).\n\
+             Pandoc error:\n{stderr}"
+        );
+    }
+
     // Generic fallback.
     if stderr.trim().is_empty() {
         "Pandoc exited with a non-zero status (no error output captured).".into()
@@ -283,6 +303,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_from_is_empty_for_auto_detect() {
+        let cfg = DocumentPresetConfig::default();
+        assert!(cfg.from_format.is_empty(), "empty from_format triggers auto-detect");
+    }
+
+    #[test]
     fn enrich_latex_error() {
         let msg = enrich_pandoc_error("pdflatex not found", "pdf");
         assert!(msg.contains("LaTeX"));
@@ -292,6 +318,16 @@ mod tests {
     fn enrich_generic_error() {
         let msg = enrich_pandoc_error("unknown format: oops", "html");
         assert!(msg.contains("Pandoc error"));
+    }
+
+    #[test]
+    fn enrich_binary_data_error() {
+        let msg = enrich_pandoc_error(
+            "Expected text as an input, but received binary data from file foo.docx.",
+            "plain",
+        );
+        assert!(msg.contains("binary document"), "should mention binary document");
+        assert!(msg.contains("auto-detect"), "should hint at auto-detect");
     }
 
     #[test]

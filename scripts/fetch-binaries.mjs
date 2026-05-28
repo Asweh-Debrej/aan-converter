@@ -80,13 +80,16 @@ const PLATFORMS = {
   },
 };
 
-/** Platform-specific Pandoc asset names on GitHub releases. */
+/** Platform-specific Pandoc asset names on GitHub releases.
+ *  Pandoc 3.x changed the zip layout: pandoc(.exe) is now directly inside the
+ *  versioned directory (e.g. pandoc-3.9.0.2/pandoc.exe) with no bin/ sub-dir.
+ */
 const PANDOC_ASSETS = {
-  'x86_64-pc-windows-msvc': { asset: 'windows-x86_64.zip', member: '*/bin/pandoc.exe', ext: '.exe' },
-  'x86_64-apple-darwin':    { asset: 'x86_64-macOS.zip',   member: '*/bin/pandoc',     ext: '' },
-  'aarch64-apple-darwin':   { asset: 'arm64-macOS.zip',     member: '*/bin/pandoc',     ext: '' },
-  'x86_64-unknown-linux-gnu':   { asset: 'linux-amd64.tar.gz', member: '*/bin/pandoc', ext: '' },
-  'aarch64-unknown-linux-gnu':  { asset: 'linux-arm64.tar.gz', member: '*/bin/pandoc', ext: '' },
+  'x86_64-pc-windows-msvc': { asset: 'windows-x86_64.zip', member: '*/pandoc.exe', ext: '.exe' },
+  'x86_64-apple-darwin':    { asset: 'x86_64-macOS.zip',   member: '*/pandoc',     ext: '' },
+  'aarch64-apple-darwin':   { asset: 'arm64-macOS.zip',     member: '*/pandoc',     ext: '' },
+  'x86_64-unknown-linux-gnu':   { asset: 'linux-amd64.tar.gz', member: '*/pandoc', ext: '' },
+  'aarch64-unknown-linux-gnu':  { asset: 'linux-arm64.tar.gz', member: '*/pandoc', ext: '' },
 };
 
 /** Platform-specific pdfium asset names from bblanchon/pdfium-binaries. */
