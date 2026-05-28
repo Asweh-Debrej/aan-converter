@@ -1,24 +1,24 @@
 #!/usr/bin/env node
 /**
- * Download and stage the FFmpeg / FFprobe sidecar binaries for the current
- * platform into `src-tauri/binaries/` with the Tauri target-triple suffix.
+ * Download and stage the sidecar binaries for the current platform into
+ * `src-tauri/binaries/` and pdfium shared libraries into
+ * `src-tauri/resources/` with Tauri target-triple suffixes.
  *
- * Sources (all GPL-licensed, statically linked):
- *   Windows: https://github.com/BtbN/FFmpeg-Builds/releases
- *   macOS:   https://evermeet.cx/ffmpeg/
- *   Linux:   https://johnvansickle.com/ffmpeg/
- *
- * Naming convention follows Tauri sidecar resolution:
- *   binaries/ffmpeg-<target-triple>[.exe]
- *   binaries/ffprobe-<target-triple>[.exe]
+ * Binaries managed:
+ *   - FFmpeg / FFprobe (GPL sidecar)    → src-tauri/binaries/
+ *   - Pandoc (GPL sidecar)              → src-tauri/binaries/
+ *   - pdfium shared library             → src-tauri/resources/
  *
  * Idempotent: re-running is a no-op when the destination already exists,
  * unless `--force` is passed.
  *
- * NOTE: FFmpeg ships under GPL. See docs/LICENSING.md.
+ * License notes (see docs/LICENSING.md):
+ *   - FFmpeg ships under GPL.
+ *   - Pandoc ships under GPL-2+.
+ *   - pdfium (bblanchon/pdfium-binaries) ships under BSD-3-Clause.
  */
 import { execSync } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const BIN_DIR = path.join(ROOT, 'src-tauri', 'binaries');
+const RES_DIR = path.join(ROOT, 'src-tauri', 'resources');
 const FORCE = process.argv.includes('--force');
 
 function tauriTargetTriple() {
@@ -79,6 +80,24 @@ const PLATFORMS = {
   },
 };
 
+/** Platform-specific Pandoc asset names on GitHub releases. */
+const PANDOC_ASSETS = {
+  'x86_64-pc-windows-msvc': { asset: 'windows-x86_64.zip', member: '*/bin/pandoc.exe', ext: '.exe' },
+  'x86_64-apple-darwin':    { asset: 'x86_64-macOS.zip',   member: '*/bin/pandoc',     ext: '' },
+  'aarch64-apple-darwin':   { asset: 'arm64-macOS.zip',     member: '*/bin/pandoc',     ext: '' },
+  'x86_64-unknown-linux-gnu':   { asset: 'linux-amd64.tar.gz', member: '*/bin/pandoc', ext: '' },
+  'aarch64-unknown-linux-gnu':  { asset: 'linux-arm64.tar.gz', member: '*/bin/pandoc', ext: '' },
+};
+
+/** Platform-specific pdfium asset names from bblanchon/pdfium-binaries. */
+const PDFIUM_ASSETS = {
+  'x86_64-pc-windows-msvc': { asset: 'pdfium-win-x64.tgz',      lib: 'lib/pdfium.dll',        dest: 'pdfium.dll' },
+  'x86_64-apple-darwin':    { asset: 'pdfium-mac-x64.tgz',      lib: 'lib/libpdfium.dylib',    dest: 'libpdfium.dylib' },
+  'aarch64-apple-darwin':   { asset: 'pdfium-mac-arm64.tgz',    lib: 'lib/libpdfium.dylib',    dest: 'libpdfium.dylib' },
+  'x86_64-unknown-linux-gnu':  { asset: 'pdfium-linux-x64.tgz', lib: 'lib/libpdfium.so',       dest: 'libpdfium.so' },
+  'aarch64-unknown-linux-gnu': { asset: 'pdfium-linux-arm64.tgz', lib: 'lib/libpdfium.so',     dest: 'libpdfium.so' },
+};
+
 async function download(url, destFile) {
   console.log('  Downloading', url);
   const res = await fetch(url, { redirect: 'follow' });
@@ -105,6 +124,8 @@ async function extract(archivePath, type, targetDir) {
     }
   } else if (type === 'tar.xz') {
     execSync(`tar -xJf "${archivePath}" -C "${targetDir}"`, { stdio: 'inherit' });
+  } else if (type === 'tar.gz' || type === 'tgz') {
+    execSync(`tar -xzf "${archivePath}" -C "${targetDir}"`, { stdio: 'inherit' });
   } else {
     throw new Error(`Unknown archive type: ${type}`);
   }
@@ -141,8 +162,89 @@ async function placeBinary(srcPath, finalPath) {
   console.log('  Placed', path.relative(ROOT, finalPath), `(${(statSync(finalPath).size / 1e6).toFixed(1)} MB)`);
 }
 
+/** Fetch the latest GitHub release tag for a given repo (owner/name). */
+async function latestGitHubTag(repo) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    headers: { 'User-Agent': 'aan-converter fetch-binaries' },
+  });
+  if (!res.ok) throw new Error(`GitHub API ${res.status} for ${repo}`);
+  const data = await res.json();
+  return data.tag_name;
+}
+
+async function fetchPandoc(triple, tmp) {
+  const spec = PANDOC_ASSETS[triple];
+  if (!spec) {
+    console.warn(`  Pandoc: no prebuilt binary for ${triple} — skipping.`);
+    return;
+  }
+
+  const dest = path.join(BIN_DIR, `pandoc-${triple}${spec.ext}`);
+  if (existsSync(dest) && !FORCE) {
+    console.log(`  ${path.basename(dest)} already present, skipping (--force to redownload).`);
+    return;
+  }
+
+  console.log('\nFetching Pandoc …');
+  const tag = await latestGitHubTag('jgm/pandoc');
+  // Tag is like "3.1.11" (no "v" prefix for pandoc)
+  const ver = tag.startsWith('v') ? tag.slice(1) : tag;
+  const archiveExt = spec.asset.endsWith('.tar.gz') ? 'tar.gz' : 'zip';
+  const url = `https://github.com/jgm/pandoc/releases/download/${tag}/pandoc-${ver}-${spec.asset}`;
+
+  const arch = path.join(tmp, `pandoc.${archiveExt}`);
+  await download(url, arch);
+  const extractDir = path.join(tmp, 'pandoc-extracted');
+  await extract(arch, archiveExt, extractDir);
+  const src = findExtracted(extractDir, spec.member);
+  await placeBinary(src, dest);
+}
+
+async function fetchPdfium(triple, tmp) {
+  const spec = PDFIUM_ASSETS[triple];
+  if (!spec) {
+    console.warn(`  pdfium: no prebuilt binary for ${triple} — skipping.`);
+    return;
+  }
+
+  const dest = path.join(RES_DIR, spec.dest);
+  if (existsSync(dest) && !FORCE) {
+    console.log(`  ${spec.dest} already present, skipping (--force to redownload).`);
+    return;
+  }
+
+  console.log('\nFetching pdfium …');
+  const tag = await latestGitHubTag('bblanchon/pdfium-binaries');
+  // Tag is like "chromium%2F7055" — percent-encode it for the download URL.
+  const url = `https://github.com/bblanchon/pdfium-binaries/releases/download/${tag}/${spec.asset}`;
+
+  const arch = path.join(tmp, `pdfium.tgz`);
+  await download(url, arch);
+  const extractDir = path.join(tmp, 'pdfium-extracted');
+  await extract(arch, 'tgz', extractDir);
+  const src = path.join(extractDir, ...spec.lib.split('/'));
+  if (!existsSync(src)) {
+    throw new Error(`pdfium library not found at ${src} after extraction.`);
+  }
+  ensureDir(path.dirname(dest));
+  await rename(src, dest);
+  console.log('  Placed', path.relative(ROOT, dest), `(${(statSync(dest).size / 1e6).toFixed(1)} MB)`);
+
+  // Register the pdfium library in tauri.conf.json resources so it is bundled
+  // with the application. Resources is kept empty until pdfium is fetched.
+  const tauriConfPath = path.join(ROOT, 'src-tauri', 'tauri.conf.json');
+  const conf = JSON.parse(readFileSync(tauriConfPath, 'utf8'));
+  const resEntry = `resources/${spec.dest}`;
+  if (!conf.bundle.resources.includes(resEntry)) {
+    conf.bundle.resources.push(resEntry);
+    writeFileSync(tauriConfPath, JSON.stringify(conf, null, 2) + '\n', 'utf8');
+    console.log(`  Updated tauri.conf.json: added ${resEntry} to resources.`);
+  }
+}
+
 async function main() {
   ensureDir(BIN_DIR);
+  ensureDir(RES_DIR);
   const triple = tauriTargetTriple();
   console.log(`Target triple: ${triple}`);
 
@@ -165,6 +267,8 @@ async function main() {
     return false;
   };
 
+  // FFmpeg
+  console.log('\nFetching FFmpeg …');
   if (spec.multiple) {
     for (const item of spec.multiple) {
       if (skipIfPresent(item.tool)) continue;
@@ -180,7 +284,7 @@ async function main() {
       !FORCE &&
       Object.keys(spec.members).every((k) => existsSync(path.join(BIN_DIR, `${k}-${triple}${spec.ext}`)));
     if (allPresent) {
-      console.log('  All binaries already present, skipping (--force to redownload).');
+      console.log('  All FFmpeg binaries already present, skipping (--force to redownload).');
     } else {
       const arch = path.join(tmp, `pkg.${spec.archive}`);
       await download(spec.url, arch);
@@ -193,8 +297,14 @@ async function main() {
     }
   }
 
+  // Pandoc
+  await fetchPandoc(triple, tmp);
+
+  // pdfium (optional: PDF rendering support)
+  await fetchPdfium(triple, tmp);
+
   await rm(tmp, { recursive: true, force: true });
-  console.log('Done.');
+  console.log('\nDone.');
 }
 
 main().catch((err) => {

@@ -144,12 +144,137 @@ pub async fn seed_builtins(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             "image",
             json!({"format": "png", "svg_dpi": 144.0, "png_level": 4}),
         ),
-        // JPEG XL
+        // ---- ICNS / EPS / PSD new in Phase 13 ----
         (
-            "jxl-to-webp",
-            "JPEG XL → WebP (modern web)",
+            "img-icns-app",
+            "Image → ICNS (macOS app icon)",
             "image",
-            json!({"format": "webp", "quality": 82}),
+            json!({"format": "icns"}),
+        ),
+        (
+            "img-eps-print",
+            "Image → EPS (print-ready PostScript)",
+            "image",
+            json!({"format": "eps", "quality": 95}),
+        ),
+        // ---- PDF ----
+        (
+            "pdf-to-png-150dpi",
+            "PDF → PNG pages (150 dpi)",
+            "pdf",
+            json!({"direction": "to_images", "image_format": "png", "dpi": 150}),
+        ),
+        (
+            "pdf-to-jpg-150dpi",
+            "PDF → JPEG pages (150 dpi)",
+            "pdf",
+            json!({"direction": "to_images", "image_format": "jpg", "dpi": 150, "quality": 85}),
+        ),
+        (
+            "img-to-pdf-a4",
+            "Image(s) → PDF (A4)",
+            "pdf",
+            json!({"direction": "to_pdf", "page_size": "a4", "quality": 90}),
+        ),
+        (
+            "img-to-pdf-letter",
+            "Image(s) → PDF (Letter)",
+            "pdf",
+            json!({"direction": "to_pdf", "page_size": "letter", "quality": 90}),
+        ),
+        // ---- Archive ----
+        (
+            "archive-extract",
+            "Archive → Extract (auto-detect format)",
+            "archive",
+            json!({"operation": "extract"}),
+        ),
+        (
+            "archive-zip-normal",
+            "Files → ZIP (normal compression)",
+            "archive",
+            json!({"operation": "compress", "format": "zip", "level": 6}),
+        ),
+        (
+            "archive-tgz",
+            "Files → TAR.GZ",
+            "archive",
+            json!({"operation": "compress", "format": "tar.gz"}),
+        ),
+        (
+            "archive-zst",
+            "Files → TAR.ZST (fast, small)",
+            "archive",
+            json!({"operation": "compress", "format": "tar.zst"}),
+        ),
+        // ---- Font ----
+        (
+            "font-to-woff",
+            "Font → WOFF1 (web-optimised)",
+            "font",
+            json!({"target_format": "woff"}),
+        ),
+        (
+            "font-woff-to-ttf",
+            "WOFF1 → TTF (desktop font)",
+            "font",
+            json!({"target_format": "ttf"}),
+        ),
+        // ---- Spreadsheet ----
+        (
+            "xlsx-to-csv",
+            "XLSX/ODS → CSV",
+            "spreadsheet",
+            json!({"target_format": "csv"}),
+        ),
+        (
+            "csv-to-xlsx",
+            "CSV → XLSX",
+            "spreadsheet",
+            json!({"target_format": "xlsx"}),
+        ),
+        (
+            "csv-to-tsv",
+            "CSV ↔ TSV conversion",
+            "spreadsheet",
+            json!({"target_format": "tsv"}),
+        ),
+        // ---- Documents (Pandoc) ----
+        (
+            "doc-md-to-html",
+            "Markdown → HTML (standalone)",
+            "document",
+            json!({"from_format": "markdown", "to_format": "html", "standalone": true}),
+        ),
+        (
+            "doc-md-to-docx",
+            "Markdown → DOCX",
+            "document",
+            json!({"from_format": "markdown", "to_format": "docx", "standalone": true}),
+        ),
+        (
+            "doc-docx-to-md",
+            "DOCX → Markdown",
+            "document",
+            json!({"from_format": "docx", "to_format": "markdown", "standalone": false}),
+        ),
+        (
+            "doc-html-to-md",
+            "HTML → Markdown",
+            "document",
+            json!({"from_format": "html", "to_format": "markdown", "standalone": false}),
+        ),
+        (
+            "doc-md-to-epub",
+            "Markdown → EPUB (ebook)",
+            "document",
+            json!({"from_format": "markdown", "to_format": "epub", "standalone": true, "toc": true}),
+        ),
+        (
+            "doc-md-to-pdf",
+            "Markdown → PDF (requires LaTeX)",
+            "document",
+            json!({"from_format": "markdown", "to_format": "pdf", "standalone": true, "toc": false}),
         ),
     ];
 

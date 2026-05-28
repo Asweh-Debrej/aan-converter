@@ -7,17 +7,20 @@ import { QueueView } from '@/features/queue/QueueView';
 import { OnboardingDialog } from '@/features/onboarding/OnboardingDialog';
 import { useCompletionNotification } from '@/hooks/useCompletionNotification';
 import { useQueueStore } from '@/stores/queue-store';
+import { usePresetsStore } from '@/stores/presets-store';
 
 export function HomePage() {
   const subscribe = useQueueStore((s) => s.subscribe);
   const unsubscribe = useQueueStore((s) => s.unsubscribe);
   const hydrate = useQueueStore((s) => s.hydrate);
+  const loadPresets = usePresetsStore((s) => s.loadPresets);
 
   useEffect(() => {
     void hydrate();
     void subscribe();
+    void loadPresets();
     return () => unsubscribe();
-  }, [hydrate, subscribe, unsubscribe]);
+  }, [hydrate, subscribe, unsubscribe, loadPresets]);
 
   // Desktop notification when a batch completes.
   useCompletionNotification();

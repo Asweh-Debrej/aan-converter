@@ -8,7 +8,15 @@
  */
 
 export type JobStatus = 'queued' | 'running' | 'success' | 'failed' | 'cancelled';
-export type JobKind = 'image' | 'video' | 'audio' | 'document';
+export type JobKind =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'document'
+  | 'pdf'
+  | 'archive'
+  | 'font'
+  | 'spreadsheet';
 
 export interface JobRow {
   id: string;
@@ -25,6 +33,10 @@ export interface JobRow {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** True when the output is a directory (PDF→pages, archive extract). */
+  output_is_dir: boolean;
+  /** JSON array of additional input paths used for archive compress. */
+  additional_inputs: string | null;
 }
 
 export interface PresetRow {
@@ -59,6 +71,8 @@ export interface SubmitJobInput {
   output_dir?: string | null;
   output_name?: string | null;
   preset_id: string;
+  /** Extra input file paths for multi-file archive compress. */
+  additional_inputs?: string[] | null;
 }
 
 export interface SubmitJobOutput {

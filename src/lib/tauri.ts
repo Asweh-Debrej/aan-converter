@@ -46,6 +46,23 @@ export const tauri = {
   openFile: (path: string) => shellOpen(path),
   probeFile: (path: string) => tauriInvoke<FileProbe>('probe_file', { path }),
   checkFfmpegVersion: () => tauriInvoke<string>('check_ffmpeg_version'),
+  checkPandocVersion: () => tauriInvoke<string>('check_pandoc_version'),
+
+  /**
+   * Import an array of preset definitions (exported via the UI) into the
+   * database as new user presets. Returns the generated IDs.
+   */
+  importPresets: (rows: Array<{ name: string; kind: string; configJson: unknown }>) =>
+    tauriInvoke<string[]>('import_presets', {
+      rows: rows.map((r) => ({ name: r.name, kind: r.kind, config_json: r.configJson })),
+    }),
+
+  /**
+   * Delete finished jobs older than `maxAgeDays` days.
+   * Pass null or 0 to keep all history. Returns the count of deleted rows.
+   */
+  pruneHistory: (maxAgeDays: number | null) =>
+    tauriInvoke<number>('prune_history', { maxAgeDays }),
 };
 
 export function onJobProgress(handler: (e: ProgressEvent) => void): Promise<UnlistenFn> {

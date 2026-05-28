@@ -19,7 +19,8 @@ Schedules a new conversion. The output path is derived if not provided and prote
 type SubmitJobInput = {
   input_path: string;
   preset_id: string;
-  output_path?: string; // optional explicit override
+  output_path?: string;         // optional explicit override
+  additional_inputs?: string[]; // extra files/folders for multi-input jobs (e.g. archive compress)
 };
 type SubmitJobOutput = {
   job_id: string;
@@ -27,7 +28,7 @@ type SubmitJobOutput = {
 };
 ```
 
-Errors: `InputMissing`, `Unsupported`, plus any IO error reaching the database.
+For archive-compress jobs, `input_path` is the first file or folder to include and `additional_inputs` contains any remaining items. The backend combines all of them into the archive. Errors: `InputMissing`, `Unsupported`, plus any IO error reaching the database.
 
 ### `list_jobs() -> JobRow[]`
 
@@ -89,6 +90,16 @@ type FileProbe = {
 ### `reveal_in_explorer(path: string) -> void`
 
 Opens the OS file manager focused on `path`. Platform-specific: `explorer.exe /select,...` on Windows, `open -R` on macOS, `xdg-open` on the parent directory on Linux.
+
+## System diagnostics
+
+### `check_ffmpeg_version() -> string`
+
+Returns the FFmpeg version string (from `ffmpeg -version`) or an error message if the sidecar is not available. Used in the Settings page diagnostics section.
+
+### `check_pandoc_version() -> string`
+
+Returns the Pandoc version string (from `pandoc --version`) or an error message. Used in the Settings page. When Pandoc is absent, document conversion jobs will fail immediately with a clear error.
 
 ## Events
 

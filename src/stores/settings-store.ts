@@ -11,6 +11,11 @@ interface SettingsState {
   notificationsEnabled: boolean;
   /** Maximum parallel conversion jobs. Effective on next app restart. */
   maxConcurrency: number;
+  /**
+   * Number of days to keep finished jobs in history before auto-pruning.
+   * null means "keep forever".
+   */
+  historyRetentionDays: number | null;
 
   hydrate: () => Promise<void>;
   setTheme: (t: Theme) => Promise<void>;
@@ -18,6 +23,7 @@ interface SettingsState {
   setOnboarded: (v: boolean) => Promise<void>;
   setNotificationsEnabled: (v: boolean) => Promise<void>;
   setMaxConcurrency: (n: number) => Promise<void>;
+  setHistoryRetentionDays: (days: number | null) => Promise<void>;
 }
 
 async function readKey(key: string): Promise<string | null> {
@@ -36,6 +42,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   onboarded: false,
   notificationsEnabled: false,
   maxConcurrency: DEFAULT_CONCURRENCY,
+  historyRetentionDays: null,
 
   async hydrate() {
     const theme = (await readKey('theme')) ?? readStoredTheme();
@@ -43,6 +50,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const onboarded = (await readKey('onboarded')) === '1';
     const notifRaw = await readKey('notifications_enabled');
     const concRaw = await readKey('max_concurrency');
+    const retentionRaw = await readKey('history_retention_days');
     applyTheme(theme as Theme);
     set({
       theme: theme as Theme,
@@ -50,6 +58,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       onboarded,
       notificationsEnabled: notifRaw === '1',
       maxConcurrency: concRaw ? parseInt(concRaw, 10) || DEFAULT_CONCURRENCY : DEFAULT_CONCURRENCY,
+      historyRetentionDays: retentionRaw ? parseInt(retentionRaw, 10) || null : null,
     });
   },
 
@@ -78,5 +87,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const clamped = Math.max(1, Math.min(32, Math.round(n)));
     await tauri.setSetting('max_concurrency', String(clamped)).catch(() => undefined);
     set({ maxConcurrency: clamped });
+  },
+
+  async setHistoryRetentionDays(days) {
+    await tauri
+      .setSetting('history_retention_days', days == null ? '' : String(days))
+      .catch(() => undefined);
+    set({ historyRetentionDays: days });
   },
 }));

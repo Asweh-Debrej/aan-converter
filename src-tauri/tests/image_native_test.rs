@@ -39,6 +39,8 @@ async fn converts_png_to_webp_with_resize() {
         input_path: input.clone(),
         output_path: output.clone(),
         preset_config: serde_json::to_value(&cfg).unwrap(),
+        extra_inputs: vec![],
+        output_is_dir: false,
     };
 
     let (tx, mut rx) = mpsc::channel(16);
@@ -73,6 +75,8 @@ async fn rejects_missing_input() {
         input_path: dir.path().join("nope.png"),
         output_path: dir.path().join("out.webp"),
         preset_config: serde_json::Value::Null,
+        extra_inputs: vec![],
+        output_is_dir: false,
     };
     let (tx, _rx) = mpsc::channel(4);
     let sink = ProgressSink::new(tx, spec.id.clone());

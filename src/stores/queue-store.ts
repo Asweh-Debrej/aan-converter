@@ -23,7 +23,7 @@ interface QueueState {
   subscribe: () => Promise<void>;
   unsubscribe: () => void;
 
-  submit: (input: { input_path: string; preset_id: string; output_dir?: string }) => Promise<void>;
+  submit: (input: { input_path: string; preset_id: string; output_dir?: string; additional_inputs?: string[] }) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   retry: (id: string) => Promise<void>;
   clearCompleted: () => Promise<number>;
@@ -98,6 +98,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
       input_path: input.input_path,
       preset_id: input.preset_id,
       output_dir: input.output_dir,
+      additional_inputs: input.additional_inputs ?? null,
     });
     await get().hydrate();
   },

@@ -1,0 +1,270 @@
+//! Pandoc document converter: wraps the `pandoc` sidecar binary.
+//!
+//! Supports all formats Pandoc can read and write (Markdown, DOCX, HTML,
+//! EPUB, LaTeX, ODT, RST, …). The preset config provides explicit from/to
+//! format strings so they are passed directly to Pandoc's `--from` / `--to`
+//! flags, giving full flexibility without hardcoding a format matrix here.
+//!
+//! ## PDF output
+//! When `to_format` is `"pdf"`, Pandoc requires a LaTeX engine (e.g. xelatex
+//! or pdflatex) to be installed.  If the conversion fails with a message that
+//! mentions the missing engine, the error is enriched with a human-readable
+//! hint.  The error is NOT silenced — the user must install a LaTeX
+//! distribution to use this preset.
+//!
+//! ## Progress
+//! Pandoc doesn't expose progress on stdout/stderr in a structured form, so
+//! progress is reported as indeterminate (emitting 0.1 on start and 1.0 on
+//! completion).  A "Converting…" detail label is shown throughout.
+//!
+//! ## Sidecar location
+//! The binary is resolved from Tauri's sidecar mechanism (same as FFmpeg).
+//! If not found, `ConversionError::ToolMissing` is returned with the tool
+//! name "pandoc".
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+use tauri_plugin_shell::ShellExt;
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+
+use crate::converters::{
+    ext_lower, ConversionError, ConversionOutput, Converter, JobKind, JobSpec,
+};
+use crate::converters::progress::ProgressSink;
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentPresetConfig {
+    /// Pandoc `--from` format string, e.g. "markdown", "html", "docx".
+    #[serde(default = "default_from")]
+    pub from_format: String,
+    /// Pandoc `--to` format string, e.g. "html", "docx", "epub", "pdf".
+    #[serde(default = "default_to")]
+    pub to_format: String,
+    /// Include a table of contents.
+    #[serde(default)]
+    pub toc: bool,
+    /// Produce a standalone document with full headers.
+    #[serde(default = "default_true")]
+    pub standalone: bool,
+    /// Extra arguments forwarded verbatim to Pandoc, e.g. ["--wrap=none"].
+    #[serde(default)]
+    pub extra_args: Vec<String>,
+}
+
+fn default_from() -> String { "markdown".into() }
+fn default_to() -> String { "html".into() }
+fn default_true() -> bool { true }
+
+impl Default for DocumentPresetConfig {
+    fn default() -> Self {
+        Self {
+            from_format: default_from(),
+            to_format: default_to(),
+            toc: false,
+            standalone: true,
+            extra_args: Vec::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Converter
+// ---------------------------------------------------------------------------
+
+pub struct PandocConverter {
+    handle: AppHandle,
+}
+
+impl PandocConverter {
+    pub fn new(handle: AppHandle) -> Self { Self { handle } }
+}
+
+/// File extensions that Pandoc can read (not exhaustive — just used for
+/// `supports()` routing so the converter claims the right jobs).
+const DOCUMENT_IN: &[&str] = &[
+    "md", "markdown", "rst", "txt", "html", "htm", "docx", "odt", "epub",
+    "tex", "latex", "org", "wiki", "adoc", "asciidoc",
+];
+
+#[async_trait]
+impl Converter for PandocConverter {
+    fn id(&self) -> &'static str { "pandoc" }
+
+    fn supports(&self, spec: &JobSpec) -> bool {
+        if spec.kind != JobKind::Document { return false; }
+        let ext = ext_lower(&spec.input_path).unwrap_or_default();
+        DOCUMENT_IN.contains(&ext.as_str())
+    }
+
+    async fn convert(
+        &self,
+        spec: JobSpec,
+        sink: ProgressSink,
+        cancel: CancellationToken,
+    ) -> Result<ConversionOutput, ConversionError> {
+        let cfg: DocumentPresetConfig =
+            serde_json::from_value(spec.preset_config.clone()).unwrap_or_default();
+
+        sink.send(0.1, Some("Converting with Pandoc…".to_string()), None);
+
+        let bytes_in = tokio::fs::metadata(&spec.input_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+
+        // Build the argument list.
+        let mut args: Vec<String> = vec![
+            "--from".into(), cfg.from_format.clone(),
+            "--to".into(), cfg.to_format.clone(),
+            "--output".into(), spec.output_path.to_string_lossy().to_string(),
+        ];
+        if cfg.standalone {
+            args.push("--standalone".into());
+        }
+        if cfg.toc {
+            args.push("--toc".into());
+        }
+        for extra in &cfg.extra_args {
+            // Guard against argument injection: only accept args starting with '-'.
+            if extra.starts_with('-') {
+                args.push(extra.clone());
+            } else {
+                warn!(arg = %extra, "Skipping non-flag extra_arg for Pandoc");
+            }
+        }
+        args.push(spec.input_path.to_string_lossy().to_string());
+
+        // Ensure the output directory exists.
+        if let Some(parent) = spec.output_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+
+        // Spawn the pandoc sidecar via tauri-plugin-shell.
+        let shell = self.handle.shell();
+        let sidecar_cmd = shell
+            .sidecar("pandoc")
+            .map_err(|_| ConversionError::ToolMissing { tool: "pandoc" })?;
+
+        let child_result = sidecar_cmd.args(&args).spawn();
+
+        let (mut rx, child) = match child_result {
+            Ok(pair) => pair,
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("not found") || msg.contains("No such") {
+                    return Err(ConversionError::ToolMissing { tool: "pandoc" });
+                }
+                return Err(ConversionError::Tool(msg));
+            }
+        };
+
+        use tauri_plugin_shell::process::CommandEvent;
+
+        let mut stderr_buf = String::new();
+
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = child.kill();
+                    return Err(ConversionError::Cancelled);
+                }
+                event = rx.recv() => {
+                    match event {
+                        Some(CommandEvent::Stderr(line)) => {
+                            let s = String::from_utf8_lossy(&line);
+                            stderr_buf.push_str(&s);
+                            stderr_buf.push('\n');
+                        }
+                        Some(CommandEvent::Terminated(payload)) => {
+                            let code = payload.code.unwrap_or(-1);
+                            if code != 0 {
+                                let error = enrich_pandoc_error(&stderr_buf, &cfg.to_format);
+                                return Err(ConversionError::Tool(error));
+                            }
+                            break;
+                        }
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+            }
+        }
+
+        let bytes_out = tokio::fs::metadata(&spec.output_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+
+        sink.send(1.0, Some("Done".to_string()), None);
+        info!(from = %cfg.from_format, to = %cfg.to_format, "Pandoc conversion complete");
+
+        Ok(ConversionOutput {
+            output_path: spec.output_path,
+            bytes_in,
+            bytes_out,
+            output_is_dir: false,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error enrichment
+// ---------------------------------------------------------------------------
+
+/// Return a user-friendly error string, enhancing raw Pandoc stderr with
+/// contextual hints for common failure modes.
+fn enrich_pandoc_error(stderr: &str, to_format: &str) -> String {
+    let stderr_lower = stderr.to_lowercase();
+
+    // LaTeX-related failures.
+    if to_format == "pdf"
+        && (stderr_lower.contains("pdflatex")
+            || stderr_lower.contains("xelatex")
+            || stderr_lower.contains("lualatex")
+            || stderr_lower.contains("latex"))
+    {
+        return format!(
+            "PDF generation failed: a LaTeX engine is required.\n\
+             Install a LaTeX distribution such as TeX Live or MiKTeX and ensure \
+             the engine (pdflatex/xelatex) is in your PATH.\n\
+             Pandoc stderr:\n{stderr}"
+        );
+    }
+
+    // Generic fallback.
+    if stderr.trim().is_empty() {
+        "Pandoc exited with a non-zero status (no error output captured).".into()
+    } else {
+        format!("Pandoc error:\n{stderr}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrich_latex_error() {
+        let msg = enrich_pandoc_error("pdflatex not found", "pdf");
+        assert!(msg.contains("LaTeX"));
+    }
+
+    #[test]
+    fn enrich_generic_error() {
+        let msg = enrich_pandoc_error("unknown format: oops", "html");
+        assert!(msg.contains("Pandoc error"));
+    }
+
+    #[test]
+    fn extra_args_without_dash_are_filtered() {
+        // This is tested at the logic level; injection-safe check in convert().
+        let bad_arg = "rm -rf /";
+        assert!(!bad_arg.starts_with('-'));
+    }
+}

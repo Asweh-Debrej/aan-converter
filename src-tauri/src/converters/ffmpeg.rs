@@ -249,6 +249,7 @@ impl Converter for FfmpegConverter {
             output_path: spec.output_path,
             bytes_in,
             bytes_out,
+            output_is_dir: false,
         })
     }
 }
@@ -375,6 +376,8 @@ mod tests {
             input_path: PathBuf::from("in.mp4"),
             output_path: PathBuf::from("out.webm"),
             preset_config: serde_json::Value::Null,
+            extra_inputs: vec![],
+            output_is_dir: false,
         }
     }
 

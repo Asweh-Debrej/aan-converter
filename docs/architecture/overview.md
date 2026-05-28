@@ -8,16 +8,20 @@ Aan Converter is a Tauri 2 desktop application: a Rust backend exposes typed com
 +--------------------- Webview (React) ---------------------+
 |  Router  ─►  AppShell  ─►  HomePage / SettingsPage        |
 |                              │                            |
-|  Zustand stores (queue, ui, settings) ◄── Tauri events    |
+|  Zustand stores (queue, ui, presets, settings)            |
+|                    ◄── Tauri events                       |
 +------------------------┬----------------------------------+
                          │ invoke + listen (IPC)
 +------------------------┴----------------------------------+
 |                Tauri Rust backend (lib.rs)                |
 |  Commands ─► JobQueue ─► Converter Registry               |
-|                                ├─► ImageNative (image,    |
-|                                │   webp, ravif, oxipng)   |
-|                                └─► FfmpegConverter        |
-|                                     (shell sidecar)       |
+|                                ├─► ImageNativeConverter   |
+|                                ├─► FfmpegConverter        |
+|                                ├─► PdfConverter           |
+|                                ├─► ArchiveConverter       |
+|                                ├─► FontConverter          |
+|                                ├─► SpreadsheetConverter   |
+|                                └─► PandocConverter        |
 |  SQLite (sqlx, WAL)  ◄── migrations + history/presets     |
 +-----------------------------------------------------------+
 ```
@@ -45,10 +49,15 @@ Cancellation is implemented with `tokio_util::CancellationToken`s kept in a `Das
 
 ### `src-tauri/src/converters/`
 
-`Converter` trait: `id`, `supports(JobKind)`, `convert(...)`. Two implementations:
+`Converter` trait: `id`, `supports(JobKind)`, `convert(...)`. Implementations:
 
-- `ImageNativeConverter` (`image_native.rs`): pure-Rust pipeline. Decodes with `image`, optionally resizes with Lanczos3, strips EXIF by default, encodes to PNG (oxipng), JPEG, WebP, or AVIF (ravif). All blocking work runs inside `tokio::task::spawn_blocking`. Cancellation is checked between decode/resize/encode stages.
-- `FfmpegConverter` (`ffmpeg.rs`): invokes the FFmpeg sidecar via `tauri-plugin-shell`. Uses `-progress pipe:1` and parses `out_time_us` for live progress. Writes to `<stem>.partial.<ext>` and renames on success. `tokio::select!` against the cancellation token kills the child and removes the partial file.
+- **`ImageNativeConverter`** (`image_native.rs`): pure-Rust pipeline using `image`, `oxipng`, `ravif`, and `webp`. Decodes input, optionally resizes (Lanczos3), strips EXIF, encodes to PNG/JPEG/WebP/AVIF/ICO/BMP/TIFF/GIF/EPS/ICNS. Also handles PSD, RAW, HDR via `psd` + `rawler` + `exr` crates. Blocking work runs inside `spawn_blocking`.
+- **`FfmpegConverter`** (`ffmpeg.rs`): invokes the FFmpeg sidecar. Handles video and audio conversion. Parses `-progress pipe:1` for live progress. Writes to `.partial.<ext>` and renames on success.
+- **`PdfConverter`** (`pdf.rs`): uses `pdfium-render` to render each PDF page as an image (PNG/JPEG/WebP) into an output directory, or assembles images into a minimal PDF. Direction is controlled by `config.direction` (`to_images` | `to_pdf`).
+- **`ArchiveConverter`** (`archive.rs`): compresses files/folders into ZIP, TAR.GZ, or TAR.ZST, or extracts existing archives. Uses `zip 2`, `tar`, `flate2`, `zstd`, `bzip2`, `xz2`. All extract paths are validated with `safe_join` to prevent zip-slip attacks. Compress jobs accept `extra_inputs` (additional files/folders alongside the primary `input_path`).
+- **`FontConverter`** (`font.rs`): converts TTF/OTF to WOFF1 and back. WOFF1 uses deflate compression via `flate2` (pure Rust, no binary dependencies).
+- **`SpreadsheetConverter`** (`spreadsheet.rs`): reads XLSX/XLS/ODS/CSV/TSV via `calamine`, writes via `rust_xlsxwriter` (XLSX) or `csv` (CSV/TSV). Uses the `Data` enum from calamine 0.25.
+- **`PandocConverter`** (`pandoc.rs`): shells out to the bundled `pandoc` sidecar. Converts between Markdown, HTML, DOCX, ODT, RST, EPUB, LaTeX, PDF, and many other formats. Parses stderr to surface actionable errors (e.g. LaTeX-not-found for PDF output).
 
 ### `src-tauri/src/security/paths.rs`
 
@@ -60,23 +69,36 @@ Helper that writes to a sibling `.partial` file, fsyncs, and renames into place 
 
 ### `src-tauri/src/db/`
 
-Pool opened with WAL, busy_timeout 5s, FKs on. Migrations are embedded with `sqlx::migrate!("./migrations")`. Modules: `history` (jobs), `presets`, `settings` (kv).
+Pool opened with WAL, busy_timeout 5s, FKs on. Migrations are embedded with `sqlx::migrate!("./migrations")`. Modules: `history` (jobs), `presets`, `settings` (kv). The `jobs` table has an `additional_inputs` JSON column that stores extra file paths for archive-compress and other multi-input jobs.
 
 ### `src-tauri/src/presets/`
 
-`seed_builtins` upserts the eight built-in presets at startup.
+`seed_builtins` upserts all built-in presets at startup. Covers all eight job kinds including PDF (4 presets), Archive (4 presets), Font (2 presets), Spreadsheet (3 presets), and Document/Pandoc (6 presets including `doc-md-to-pdf` which requires LaTeX).
 
 ### `src-tauri/src/commands/`
 
-All `#[tauri::command]` handlers live here: `jobs`, `presets`, `settings`, `fs`. They translate IPC calls into typed backend operations and never block the runtime.
+All `#[tauri::command]` handlers live here: `jobs`, `presets`, `settings`, `fs`, `system`. They translate IPC calls into typed backend operations and never block the runtime. The `system` module exposes `check_ffmpeg_version` and `check_pandoc_version` for the settings diagnostics view.
 
 ## Frontend layout
 
 - `src/router/index.tsx`: code-based TanStack router with `/` and `/settings` under a root that renders `<AppShell><Outlet /></AppShell>`.
-- `src/stores/`: Zustand stores. `queue-store` subscribes to `job://progress` and `job://status` and refetches the row from SQLite when a job reaches a terminal status (to pick up byte counts / duration).
-- `src/features/`: feature folders (`home`, `intake`, `presets`, `queue`, `settings`, `onboarding`).
+- `src/stores/`: Zustand stores.
+  - `queue-store`: subscribes to `job://progress` and `job://status` and refetches the row from SQLite when a job reaches a terminal status (to pick up byte counts / duration). `submit()` accepts an optional `additional_inputs` array for multi-file jobs.
+  - `presets-store`: shared cache of all presets, used by both the sidebar (`PresetList`) and the drop zone (`DropZone`) so format hints and archive-staging mode can be derived without duplicate fetches.
+  - `ui-store`: selected preset ID, sidebar size, intake open state.
+  - `settings-store`: user settings (theme, output directory, notifications).
+- `src/features/`: feature folders.
+  - `home/HomePage.tsx`: layout shell; loads queue, subscribes to events, and pre-fetches the preset cache.
+  - `intake/DropZone.tsx`: default file drop zone. Switches to `ArchiveStagingZone` when the selected preset is an archive-compress preset.
+  - `intake/ArchiveStagingZone.tsx`: multi-file staging UI for archive-compress jobs. Accepts drops, file picker, and folder picker; submits all staged items as a single job with `additional_inputs`.
+  - `presets/PresetList.tsx`: collapsible kind groups (state persisted to localStorage). Displays a LaTeX warning icon on document presets that target PDF output.
+  - `presets/PresetEditorDialog.tsx`: full-featured preset editor with per-kind config forms and a LaTeX warning callout when `to_format === 'pdf'`.
+  - `queue/QueueView.tsx`: job list with filter tabs, kind icons, enriched error messages (LaTeX detection), and smart success stats (folder vs file output).
+  - `settings/SettingsPage.tsx`: FFmpeg and Pandoc version checks plus theme and output-directory settings.
 - `src/components/ui/`: shadcn-style primitives (`button`, `card`, `progress`, ...).
 - `src/lib/tauri.ts`: thin wrapper around `invoke` and `listen` so the rest of the app only sees typed promises and unsubscribe handles.
+- `src/lib/utils.ts`: shared utilities including `getPresetFormatHint`, `isLatexPreset`, `isArchiveCompressPreset`, and `enrichPandocError`.
+
 
 ## Event contract
 

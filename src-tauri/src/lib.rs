@@ -74,6 +74,18 @@ pub fn run() {
                     .await
                     .expect("mark orphan jobs");
 
+                // Prune old finished jobs according to the user's retention
+                // setting. Non-fatal: a failure here should not prevent startup.
+                if let Some(days) = db::settings::get(&pool, "history_retention_days")
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .filter(|&d| d > 0)
+                {
+                    db::history::delete_older_than(&pool, days).await.ok();
+                }
+
                 let registry = Arc::new(converters::Registry::with_defaults(handle.clone()));
 
                 // Read user-configured concurrency (falls back to CPU-count if unset).
@@ -106,6 +118,33 @@ pub fn run() {
                 runtime: Arc::new(rt),
             });
 
+            // Register a global keyboard shortcut (Ctrl+Shift+O) that focuses
+            // the main window and tells the renderer to open the file picker.
+            // If registration fails (e.g. the shortcut is taken by another
+            // app), we log a warning and continue; the feature is non-critical.
+            {
+                use tauri::Emitter;
+                use tauri_plugin_global_shortcut::{
+                    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+                };
+                let shortcut =
+                    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO);
+                if let Err(e) =
+                    app.handle()
+                        .global_shortcut()
+                        .on_shortcut(shortcut, |app_handle, _shortcut, event| {
+                            if event.state() == ShortcutState::Pressed {
+                                let _ = app_handle.emit("global://open-files", ());
+                                if let Some(win) = app_handle.get_webview_window("main") {
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        })
+                {
+                    tracing::warn!("Failed to register global shortcut Ctrl+Shift+O: {e}");
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -114,14 +153,17 @@ pub fn run() {
             commands::jobs::retry_job,
             commands::jobs::list_jobs,
             commands::jobs::clear_history,
+            commands::jobs::prune_history,
             commands::presets::list_presets,
             commands::presets::create_preset,
             commands::presets::update_preset,
             commands::presets::delete_preset,
+            commands::presets::import_presets,
             commands::settings::get_setting,
-            commands::system::check_ffmpeg_version,
             commands::settings::set_setting,
             commands::settings::get_all_settings,
+            commands::system::check_ffmpeg_version,
+            commands::system::check_pandoc_version,
             commands::fs::reveal_in_explorer,
             commands::fs::probe_file,
         ])

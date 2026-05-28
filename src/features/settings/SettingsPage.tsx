@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { CheckCircle, Folder, Loader2, XCircle } from 'lucide-react';
+import { CheckCircle, Folder, Keyboard, Loader2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,16 @@ import { useSettingsStore } from '@/stores/settings-store';
 
 const THEMES: Theme[] = ['system', 'light', 'dark'];
 
+/** Available history retention options: null = keep forever. */
+const RETENTION_OPTIONS: { label: string; days: number | null }[] = [
+  { label: 'Forever', days: null },
+  { label: '7 days', days: 7 },
+  { label: '30 days', days: 30 },
+  { label: '90 days', days: 90 },
+];
+
 type FfmpegStatus = 'idle' | 'checking' | 'ok' | 'error';
+type PandocStatus = 'idle' | 'checking' | 'ok' | 'error';
 
 export function SettingsPage() {
   const theme = useSettingsStore((s) => s.theme);
@@ -26,10 +35,14 @@ export function SettingsPage() {
   const setNotificationsEnabled = useSettingsStore((s) => s.setNotificationsEnabled);
   const maxConcurrency = useSettingsStore((s) => s.maxConcurrency);
   const setMaxConcurrency = useSettingsStore((s) => s.setMaxConcurrency);
+  const historyRetentionDays = useSettingsStore((s) => s.historyRetentionDays);
+  const setHistoryRetentionDays = useSettingsStore((s) => s.setHistoryRetentionDays);
 
   const [busy, setBusy] = useState(false);
   const [ffmpegStatus, setFfmpegStatus] = useState<FfmpegStatus>('idle');
   const [ffmpegVersion, setFfmpegVersion] = useState<string | null>(null);
+  const [pandocStatus, setPandocStatus] = useState<PandocStatus>('idle');
+  const [pandocVersion, setPandocVersion] = useState<string | null>(null);
 
   useEffect(() => {
     void useSettingsStore.getState().hydrate();
@@ -44,6 +57,18 @@ export function SettingsPage() {
     } catch (e) {
       setFfmpegVersion(String(e));
       setFfmpegStatus('error');
+    }
+  }
+
+  async function checkPandoc() {
+    setPandocStatus('checking');
+    try {
+      const v = await tauri.checkPandocVersion();
+      setPandocVersion(v);
+      setPandocStatus('ok');
+    } catch (e) {
+      setPandocVersion(String(e));
+      setPandocStatus('error');
     }
   }
 
@@ -209,6 +234,45 @@ export function SettingsPage() {
 
         <Separator />
 
+        {/* Pandoc sidecar status */}
+        <section>
+          <div className="flex items-center justify-between">
+            <div>
+              <Label>Pandoc sidecar</Label>
+              <p className="text-xs text-muted-foreground">
+                Required for document conversion (Markdown, DOCX, HTML, EPUB, etc.).
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pandocStatus === 'checking'}
+              onClick={() => void checkPandoc()}
+            >
+              {pandocStatus === 'checking' ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : null}
+              Check
+            </Button>
+          </div>
+          {pandocStatus !== 'idle' && (
+            <div className="mt-2 flex items-center gap-2 rounded-md border p-3 text-sm">
+              {pandocStatus === 'checking' && (
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              )}
+              {pandocStatus === 'ok' && (
+                <CheckCircle className="h-4 w-4 shrink-0 text-green-500" />
+              )}
+              {pandocStatus === 'error' && (
+                <XCircle className="h-4 w-4 shrink-0 text-destructive" />
+              )}
+              <span className="truncate text-muted-foreground">{pandocVersion ?? 'Checking...'}</span>
+            </div>
+          )}
+        </section>
+
+        <Separator />
+
         {/* Onboarding reset */}
         <section className="flex items-center justify-between">
           <div>
@@ -220,6 +284,59 @@ export function SettingsPage() {
             onCheckedChange={(v) => void setOnboarded(!v)}
             aria-label="Show onboarding next launch"
           />
+        </section>
+
+        <Separator />
+
+        {/* Phase 18: History retention */}
+        <section>
+          <Label>Job history retention</Label>
+          <p className="text-xs text-muted-foreground">
+            Finished jobs older than the selected period are removed automatically
+            on the next app launch.
+          </p>
+          <div className="mt-2 flex gap-1" role="radiogroup" aria-label="History retention">
+            {RETENTION_OPTIONS.map(({ label, days }) => {
+              const active = historyRetentionDays === days;
+              return (
+                <Button
+                  key={label}
+                  size="sm"
+                  variant={active ? 'default' : 'outline'}
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => void setHistoryRetentionDays(days)}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        </section>
+
+        <Separator />
+
+        {/* Phase 19: Keyboard shortcuts reference */}
+        <section>
+          <div className="flex items-center gap-2">
+            <Keyboard className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Label>Keyboard shortcuts</Label>
+          </div>
+          <p className="mb-3 text-xs text-muted-foreground">
+            These shortcuts work even when the app window is not focused.
+          </p>
+          <table className="w-full text-sm" aria-label="Keyboard shortcuts">
+            <tbody className="divide-y">
+              <tr>
+                <td className="py-1.5 pr-4 text-muted-foreground">Open file picker</td>
+                <td className="py-1.5">
+                  <kbd className="rounded border bg-muted px-1.5 py-0.5 text-xs font-mono">
+                    Ctrl+Shift+O
+                  </kbd>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </section>
       </div>
     </div>

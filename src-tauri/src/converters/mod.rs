@@ -22,6 +22,11 @@ use tokio_util::sync::CancellationToken;
 pub mod ffmpeg;
 pub mod heic;
 pub mod image_native;
+pub mod pdf;
+pub mod archive;
+pub mod font;
+pub mod spreadsheet;
+pub mod pandoc;
 pub mod progress;
 
 pub use progress::{Progress, ProgressSink};
@@ -33,7 +38,16 @@ pub enum JobKind {
     Image,
     Video,
     Audio,
+    /// Generic document (Pandoc-based conversions: Markdown, DOCX, HTML, EPUB…)
     Document,
+    /// PDF creation (image→PDF) and rendering (PDF→images).
+    Pdf,
+    /// Archive compress and extract (ZIP, TAR.GZ, TAR.ZST, …).
+    Archive,
+    /// Font format conversion (TTF/OTF ↔ WOFF).
+    Font,
+    /// Spreadsheet conversion (XLSX ↔ CSV ↔ TSV ↔ ODS).
+    Spreadsheet,
 }
 
 impl JobKind {
@@ -43,6 +57,10 @@ impl JobKind {
             JobKind::Video => "video",
             JobKind::Audio => "audio",
             JobKind::Document => "document",
+            JobKind::Pdf => "pdf",
+            JobKind::Archive => "archive",
+            JobKind::Font => "font",
+            JobKind::Spreadsheet => "spreadsheet",
         }
     }
 }
@@ -56,6 +74,12 @@ pub struct JobSpec {
     pub output_path: PathBuf,
     /// Converter-specific configuration parsed from the preset's `config_json`.
     pub preset_config: serde_json::Value,
+    /// Additional input paths for multi-file operations (e.g. archive compress).
+    pub extra_inputs: Vec<PathBuf>,
+    /// True when `output_path` is a directory that will contain multiple output
+    /// files (PDF→pages, archive extract). The queue persists this so the UI can
+    /// show "Open folder" instead of "Open file".
+    pub output_is_dir: bool,
 }
 
 /// Output of a finished conversion.
@@ -64,6 +88,8 @@ pub struct ConversionOutput {
     pub output_path: PathBuf,
     pub bytes_in: u64,
     pub bytes_out: u64,
+    /// True when `output_path` is a directory (PDF→pages, archive extract).
+    pub output_is_dir: bool,
 }
 
 /// Failure mode surfaced to the UI. The `Display` impl is the user-facing
@@ -136,6 +162,16 @@ impl Registry {
             // HEIC/HEIF requires HEVC decode; route through the bundled
             // FFmpeg sidecar which ships with libheif support (GPL build).
             Arc::new(heic::HEICConverter::new(handle.clone())),
+            // PDF creation (image→PDF) and rendering (PDF→images via pdfium).
+            Arc::new(pdf::PdfConverter::new(handle.clone())),
+            // Archive compress and extract (ZIP, TAR.GZ, TAR.ZST).
+            Arc::new(archive::ArchiveConverter::new()),
+            // Font format conversion (TTF/OTF ↔ WOFF1).
+            Arc::new(font::FontConverter::new()),
+            // Spreadsheet conversion (XLSX ↔ CSV ↔ TSV ↔ ODS).
+            Arc::new(spreadsheet::SpreadsheetConverter::new()),
+            // Pandoc document converter (Markdown, DOCX, HTML, EPUB…).
+            Arc::new(pandoc::PandocConverter::new(handle.clone())),
             // FFmpeg covers video + audio. Requires sidecar binaries.
             Arc::new(ffmpeg::FfmpegConverter::new(handle.clone())),
         ];
@@ -172,5 +208,21 @@ mod tests {
         assert_eq!(s, "\"image\"");
         let parsed: JobKind = serde_json::from_str("\"video\"").unwrap();
         assert_eq!(parsed, JobKind::Video);
+        let parsed_pdf: JobKind = serde_json::from_str("\"pdf\"").unwrap();
+        assert_eq!(parsed_pdf, JobKind::Pdf);
+        let parsed_archive: JobKind = serde_json::from_str("\"archive\"").unwrap();
+        assert_eq!(parsed_archive, JobKind::Archive);
+    }
+
+    #[test]
+    fn jobkind_as_str_all_variants() {
+        assert_eq!(JobKind::Image.as_str(), "image");
+        assert_eq!(JobKind::Video.as_str(), "video");
+        assert_eq!(JobKind::Audio.as_str(), "audio");
+        assert_eq!(JobKind::Document.as_str(), "document");
+        assert_eq!(JobKind::Pdf.as_str(), "pdf");
+        assert_eq!(JobKind::Archive.as_str(), "archive");
+        assert_eq!(JobKind::Font.as_str(), "font");
+        assert_eq!(JobKind::Spreadsheet.as_str(), "spreadsheet");
     }
 }

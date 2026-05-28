@@ -1,0 +1,4 @@
+# pdfium shared library — fetched by `pnpm fetch-binaries`, never committed.
+pdfium.dll
+libpdfium.dylib
+libpdfium.so

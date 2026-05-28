@@ -57,12 +57,20 @@ pub(crate) const SUPPORTED_IN: &[&str] = &[
     "jxl",
     // RAW camera (rawler)
     "cr2", "nef", "arw", "dng", "raf", "rw2", "orf", "raw",
+    // Photoshop
+    "psd", "psb",
 ];
 
 /// Output formats this converter can produce.
 pub(crate) const SUPPORTED_OUT: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "avif",
-    "gif", "bmp", "tiff", "ico",
+    "gif", "bmp", "tiff",
+    // Multi-size ICO bundle.
+    "ico",
+    // Apple Icon Image format (macOS app icons).
+    "icns",
+    // Encapsulated PostScript wrapper around a JPEG.
+    "eps",
 ];
 
 /// Per-preset configuration for image jobs.
@@ -256,6 +264,7 @@ fn run_blocking(
         output_path: spec.output_path,
         bytes_in,
         bytes_out,
+        output_is_dir: false,
     })
 }
 
@@ -281,6 +290,7 @@ fn decode_image(
         "svg" => decode_svg(bytes, cfg.svg_dpi, cfg.max_width, cfg.max_height),
         "jxl" => decode_jxl(bytes),
         "cr2" | "nef" | "arw" | "dng" | "raf" | "rw2" | "orf" | "raw" => decode_raw(path),
+        "psd" | "psb" => decode_psd(bytes),
         _ => image::load_from_memory(bytes)
             .map_err(|e| ConversionError::Other(format!("image decode: {e}"))),
     }
@@ -579,6 +589,8 @@ pub(crate) fn encode(
         "bmp"        => encode_bmp(img),
         "tiff"|"tif" => encode_tiff(img),
         "ico"        => encode_ico(img),
+        "icns"       => encode_icns(img),
+        "eps"        => encode_eps(img, cfg.quality),
         other        => Err(ConversionError::Other(format!("unsupported output format: {other}"))),
     }
 }
@@ -712,6 +724,144 @@ fn copy_exif_jpeg(src: &PathBuf, dst: &PathBuf) -> Result<(), ConversionError> {
 }
 
 // ---------------------------------------------------------------------------
+// PSD / PSB decode (psd crate)
+// ---------------------------------------------------------------------------
+
+/// Decode a Photoshop PSD/PSB file.
+///
+/// Returns the flattened composite (merged all layers), converted to RGBA.
+/// Layer-by-layer access is not supported; use Photoshop or Krita for that.
+fn decode_psd(bytes: &[u8]) -> Result<DynamicImage, ConversionError> {
+    let psd = psd::Psd::from_bytes(bytes)
+        .map_err(|e| ConversionError::Other(format!("PSD decode: {e:?}")))?;
+    let width  = psd.width();
+    let height = psd.height();
+    let rgba   = psd.rgba();
+    image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .map(DynamicImage::ImageRgba8)
+        .ok_or_else(|| ConversionError::Other("PSD: pixel buffer size mismatch".into()))
+}
+
+// ---------------------------------------------------------------------------
+// ICNS encode (Apple Icon Image format — pure Rust)
+// ---------------------------------------------------------------------------
+
+/// Encode an image as an ICNS file (Apple Icon Image).
+///
+/// The ICNS container holds multiple PNG sub-images at the standard macOS
+/// icon sizes.  We use the modern `ic07`–`ic10` / `icp4`–`icp6` chunk types
+/// which all ship PNG-compressed pixel data and are supported by macOS 10.7+.
+///
+/// Spec reference: <https://en.wikipedia.org/wiki/Apple_Icon_Image_format>
+fn encode_icns(img: &DynamicImage) -> Result<Vec<u8>, ConversionError> {
+    /// (chunk_type, pixel_size)
+    const SIZES: &[(&[u8; 4], u32)] = &[
+        (b"icp4",   16),
+        (b"icp5",   32),
+        (b"icp6",   64),
+        (b"ic07",  128),
+        (b"ic08",  256),
+        (b"ic09",  512),
+        (b"ic10", 1024),
+    ];
+
+    let src_max = img.width().max(img.height());
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+
+    for &(type_tag, size) in SIZES {
+        if size > src_max && size != 16 { continue; }
+        let scaled = img.resize(size, size, FilterType::Lanczos3);
+        let mut png_buf = Vec::new();
+        scaled
+            .write_to(&mut Cursor::new(&mut png_buf), ImageFormat::Png)
+            .map_err(|e| ConversionError::Other(format!("ICNS PNG {size}px: {e}")))?;
+
+        // Chunk layout: type(4) + length(4, big-endian, includes 8-byte header) + data
+        let total_chunk_len = (8 + png_buf.len()) as u32;
+        let mut chunk = Vec::with_capacity(total_chunk_len as usize);
+        chunk.extend_from_slice(type_tag);
+        chunk.extend_from_slice(&total_chunk_len.to_be_bytes());
+        chunk.extend_from_slice(&png_buf);
+        chunks.push(chunk);
+    }
+
+    if chunks.is_empty() {
+        return Err(ConversionError::Other(
+            "Image too small for ICNS (minimum 16x16)".into(),
+        ));
+    }
+
+    let body_size: usize = chunks.iter().map(|c| c.len()).sum();
+    let file_size = (8 + body_size) as u32;
+    let mut out = Vec::with_capacity(file_size as usize);
+    out.extend_from_slice(b"icns");
+    out.extend_from_slice(&file_size.to_be_bytes());
+    for chunk in &chunks {
+        out.extend_from_slice(chunk);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// EPS encode (PostScript wrapper around JPEG)
+// ---------------------------------------------------------------------------
+
+/// Encode an image as Encapsulated PostScript (EPS).
+///
+/// Produces a DSC-compliant Level 2 EPS file with the image data embedded as
+/// hex-encoded JPEG (ASCIIHexDecode + DCTDecode filters).
+///
+/// Compatibility notes:
+/// - Adobe Illustrator, Inkscape, and most professional print workflows can
+///   open this format.
+/// - Transparency is composited over white before JPEG encoding.
+/// - For vector-native EPS, use a dedicated vector graphics editor.
+fn encode_eps(img: &DynamicImage, quality: u8) -> Result<Vec<u8>, ConversionError> {
+    use std::fmt::Write as FmtWrite;
+
+    // Composite over white to eliminate alpha.
+    let rgb = img.to_rgb8();
+    let (w, h) = (rgb.width(), rgb.height());
+
+    // Encode to JPEG for embedding.
+    let mut jpeg_buf = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_buf, quality);
+    enc.encode_image(&rgb)
+        .map_err(|e| ConversionError::Other(format!("EPS: JPEG encode failed: {e}")))?;
+
+    // Hex-encode the JPEG data (ASCIIHexDecode filter).
+    let mut hex_data = String::with_capacity(jpeg_buf.len() * 2 + jpeg_buf.len() / 36);
+    for (i, byte) in jpeg_buf.iter().enumerate() {
+        let _ = write!(hex_data, "{byte:02X}");
+        if (i + 1) % 36 == 0 { hex_data.push('\n'); }
+    }
+    hex_data.push('>'); // ASCIIHexDecode end-of-data marker
+
+    let eps = format!(
+        "%!PS-Adobe-3.0 EPSF-3.0\n\
+         %%BoundingBox: 0 0 {w} {h}\n\
+         %%HiResBoundingBox: 0.000 0.000 {w}.000 {h}.000\n\
+         %%Title: Exported by aan-converter\n\
+         %%EndComments\n\
+         %%BeginProlog\n\
+         %%EndProlog\n\
+         %%Page: 1 1\n\
+         gsave\n\
+         {w} {h} scale\n\
+         {w} {h} 8\n\
+         [{w} 0 0 -{h} 0 {h}]\n\
+         currentfile /ASCIIHexDecode filter /DCTDecode filter\n\
+         false 3\n\
+         colorimage\n\
+         {hex_data}\n\
+         grestore\n\
+         %%EOF\n"
+    );
+
+    Ok(eps.into_bytes())
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -727,6 +877,8 @@ mod tests {
             input_path: input,
             output_path: output,
             preset_config: serde_json::Value::Null,
+            extra_inputs: Vec::new(),
+            output_is_dir: false,
         }
     }
 
@@ -751,9 +903,18 @@ mod tests {
     #[test]
     fn supports_new_output_formats() {
         let c = ImageNativeConverter::new();
-        for ext in &["gif", "bmp", "tiff", "ico"] {
+        for ext in &["gif", "bmp", "tiff", "ico", "icns", "eps"] {
             let s = spec("a.png".into(), format!("b.{ext}").into());
             assert!(c.supports(&s), "should support output .{ext}");
+        }
+    }
+
+    #[test]
+    fn supports_psd_input() {
+        let c = ImageNativeConverter::new();
+        for ext in &["psd", "psb"] {
+            let s = spec(format!("a.{ext}").into(), "b.png".into());
+            assert!(c.supports(&s), "should support input .{ext}");
         }
     }
 

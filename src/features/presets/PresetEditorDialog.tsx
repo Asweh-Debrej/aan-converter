@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Modal dialog for creating and editing user presets.
  *
  * - Creating: name + kind selector + config form.
@@ -23,7 +23,22 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { tauri } from '@/lib/tauri';
 import type { JobKind, PresetRow } from '@/lib/types';
-import { imagePresetSchema, ffmpegPresetSchema, type ImagePresetConfig, type FfmpegPresetConfig } from '@/lib/schemas';
+import {
+  imagePresetSchema,
+  ffmpegPresetSchema,
+  pdfPresetSchema,
+  archivePresetSchema,
+  fontPresetSchema,
+  spreadsheetPresetSchema,
+  documentPresetSchema,
+  type ImagePresetConfig,
+  type FfmpegPresetConfig,
+  type PdfPresetConfig,
+  type ArchivePresetConfig,
+  type FontPresetConfig,
+  type SpreadsheetPresetConfig,
+  type DocumentPresetConfig,
+} from '@/lib/schemas';
 import { cn } from '@/lib/utils';
 
 // ---------- helpers ---------------------------------------------------------
@@ -38,12 +53,16 @@ function parseConfig(row: PresetRow): Record<string, unknown> {
 
 // ---------- sub-forms -------------------------------------------------------
 
-const IMAGE_FORMATS = ['png', 'jpg', 'webp', 'avif', 'gif', 'bmp', 'tiff', 'ico'] as const;
+const IMAGE_FORMATS = ['png', 'jpg', 'webp', 'avif', 'gif', 'bmp', 'tiff', 'ico', 'icns', 'eps'] as const;
 const KIND_LABELS: Record<JobKind, string> = {
   image: 'Image',
   video: 'Video',
   audio: 'Audio',
   document: 'Document',
+  pdf: 'PDF',
+  archive: 'Archive',
+  font: 'Font',
+  spreadsheet: 'Spreadsheet',
 };
 
 function NativeSelect({
@@ -192,7 +211,7 @@ function ImageConfigForm({
         </NativeSelect>
       </div>
 
-      {!isPng && (
+      {!isPng && format !== 'icns' && format !== 'eps' && (
         <RangeField
           id="img-quality"
           label="Quality"
@@ -370,6 +389,266 @@ function FfmpegConfigForm({
   );
 }
 
+// ---------- PdfConfigForm ---------------------------------------------------
+
+function PdfConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<PdfPresetConfig>;
+  onChange: (c: Partial<PdfPresetConfig>) => void;
+}) {
+  const set = <K extends keyof PdfPresetConfig>(key: K, val: PdfPresetConfig[K]) =>
+    onChange({ ...config, [key]: val });
+
+  const mode = config.mode ?? 'images-to-pdf';
+  const isPdfToImages = mode === 'pdf-to-images';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="pdf-mode">Mode</Label>
+        <NativeSelect
+          id="pdf-mode"
+          value={mode}
+          onChange={(v) => set('mode', v as PdfPresetConfig['mode'])}
+        >
+          <option value="images-to-pdf">Images to PDF</option>
+          <option value="pdf-to-images">PDF to images</option>
+        </NativeSelect>
+      </div>
+
+      {isPdfToImages ? (
+        <>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="pdf-fmt">Output format</Label>
+            <NativeSelect
+              id="pdf-fmt"
+              value={config.output_format ?? 'png'}
+              onChange={(v) => set('output_format', v as PdfPresetConfig['output_format'])}
+            >
+              <option value="png">PNG</option>
+              <option value="jpg">JPEG</option>
+            </NativeSelect>
+          </div>
+          <RangeField
+            id="pdf-dpi"
+            label="DPI"
+            value={config.dpi ?? 150}
+            min={72}
+            max={600}
+            onChange={(v) => set('dpi', v)}
+          />
+          {(config.output_format ?? 'png') === 'jpg' && (
+            <RangeField
+              id="pdf-quality"
+              label="JPEG quality"
+              value={config.quality ?? 85}
+              min={1}
+              max={100}
+              onChange={(v) => set('quality', v)}
+            />
+          )}
+        </>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="pdf-page-size">Page size</Label>
+          <NativeSelect
+            id="pdf-page-size"
+            value={config.page_size ?? 'a4'}
+            onChange={(v) => set('page_size', v as PdfPresetConfig['page_size'])}
+          >
+            <option value="a4">A4</option>
+            <option value="letter">Letter</option>
+            <option value="fit">Fit to image</option>
+          </NativeSelect>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- ArchiveConfigForm -----------------------------------------------
+
+function ArchiveConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<ArchivePresetConfig>;
+  onChange: (c: Partial<ArchivePresetConfig>) => void;
+}) {
+  const set = <K extends keyof ArchivePresetConfig>(key: K, val: ArchivePresetConfig[K]) =>
+    onChange({ ...config, [key]: val });
+
+  const mode = config.mode ?? 'extract';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="arc-mode">Mode</Label>
+        <NativeSelect
+          id="arc-mode"
+          value={mode}
+          onChange={(v) => set('mode', v as ArchivePresetConfig['mode'])}
+        >
+          <option value="extract">Extract</option>
+          <option value="compress">Compress</option>
+        </NativeSelect>
+      </div>
+
+      {mode === 'compress' && (
+        <>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="arc-fmt">Archive format</Label>
+            <NativeSelect
+              id="arc-fmt"
+              value={config.format ?? 'zip'}
+              onChange={(v) => set('format', v as ArchivePresetConfig['format'])}
+            >
+              <option value="zip">ZIP</option>
+              <option value="tar.gz">TAR.GZ</option>
+              <option value="tar.zst">TAR.ZST (Zstandard)</option>
+            </NativeSelect>
+          </div>
+          <RangeField
+            id="arc-level"
+            label="Compression level"
+            value={config.level ?? 6}
+            min={1}
+            max={9}
+            onChange={(v) => set('level', v)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------- FontConfigForm --------------------------------------------------
+
+function FontConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<FontPresetConfig>;
+  onChange: (c: Partial<FontPresetConfig>) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="font-fmt">Target format</Label>
+        <NativeSelect
+          id="font-fmt"
+          value={config.target_format ?? 'woff'}
+          onChange={(v) =>
+            onChange({ ...config, target_format: v as FontPresetConfig['target_format'] })
+          }
+        >
+          <option value="woff">WOFF1</option>
+          <option value="ttf">TTF</option>
+          <option value="otf">OTF</option>
+        </NativeSelect>
+        <p className="text-xs text-muted-foreground">
+          WOFF2 requires an external tool and is not supported natively.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------- SpreadsheetConfigForm -------------------------------------------
+
+function SpreadsheetConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<SpreadsheetPresetConfig>;
+  onChange: (c: Partial<SpreadsheetPresetConfig>) => void;
+}) {
+  const fmt = config.target_format ?? 'csv';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="ss-fmt">Target format</Label>
+        <NativeSelect
+          id="ss-fmt"
+          value={fmt}
+          onChange={(v) =>
+            onChange({ ...config, target_format: v as SpreadsheetPresetConfig['target_format'] })
+          }
+        >
+          <option value="xlsx">XLSX (Excel)</option>
+          <option value="csv">CSV</option>
+          <option value="tsv">TSV</option>
+        </NativeSelect>
+      </div>
+    </div>
+  );
+}
+
+// ---------- DocumentConfigForm ----------------------------------------------
+
+function DocumentConfigForm({
+  config,
+  onChange,
+}: {
+  config: Partial<DocumentPresetConfig>;
+  onChange: (c: Partial<DocumentPresetConfig>) => void;
+}) {
+  const set = <K extends keyof DocumentPresetConfig>(key: K, val: DocumentPresetConfig[K]) =>
+    onChange({ ...config, [key]: val });
+
+  const to = config.to_format ?? 'html';
+  const isPdf = to === 'pdf';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="doc-from">From format</Label>
+          <Input
+            id="doc-from"
+            placeholder="markdown"
+            value={config.from_format ?? ''}
+            onChange={(e) => set('from_format', e.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="doc-to">To format</Label>
+          <Input
+            id="doc-to"
+            placeholder="html"
+            value={config.to_format ?? ''}
+            onChange={(e) => set('to_format', e.target.value)}
+          />
+        </div>
+      </div>
+      {isPdf && (
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-300">
+          PDF output requires a LaTeX distribution (e.g. TeX Live) to be installed.
+        </p>
+      )}
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="doc-extra">Extra Pandoc args (one per line)</Label>
+        <textarea
+          id="doc-extra"
+          rows={3}
+          placeholder={'--standalone\n--toc'}
+          value={(config.extra_args ?? []).join('\n')}
+          onChange={(e) =>
+            set('extra_args', e.target.value ? e.target.value.split('\n') : [])
+          }
+          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+        />
+        <p className="text-xs text-muted-foreground">
+          Pandoc CLI arguments, one per line. Requires Pandoc to be installed.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ---------- PresetEditorDialog ----------------------------------------------
 
 export interface PresetEditorDialogProps {
@@ -393,6 +672,11 @@ export function PresetEditorDialog({
   const [kind, setKind] = useState<JobKind>('image');
   const [imageConfig, setImageConfig] = useState<Partial<ImagePresetConfig>>({});
   const [ffmpegConfig, setFfmpegConfig] = useState<Partial<FfmpegPresetConfig>>({});
+  const [pdfConfig, setPdfConfig] = useState<Partial<PdfPresetConfig>>({});
+  const [archiveConfig, setArchiveConfig] = useState<Partial<ArchivePresetConfig>>({});
+  const [fontConfig, setFontConfig] = useState<Partial<FontPresetConfig>>({});
+  const [spreadsheetConfig, setSpreadsheetConfig] = useState<Partial<SpreadsheetPresetConfig>>({});
+  const [documentConfig, setDocumentConfig] = useState<Partial<DocumentPresetConfig>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -402,18 +686,52 @@ export function PresetEditorDialog({
       setName(existing.name);
       setKind(existing.kind);
       const raw = parseConfig(existing);
-      if (existing.kind === 'image') {
-        const parsed = imagePresetSchema.safeParse(raw);
-        setImageConfig(parsed.success ? parsed.data : raw);
-      } else {
-        const parsed = ffmpegPresetSchema.safeParse(raw);
-        setFfmpegConfig(parsed.success ? parsed.data : raw);
+      switch (existing.kind) {
+        case 'image': {
+          const p = imagePresetSchema.safeParse(raw);
+          setImageConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'pdf': {
+          const p = pdfPresetSchema.safeParse(raw);
+          setPdfConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'archive': {
+          const p = archivePresetSchema.safeParse(raw);
+          setArchiveConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'font': {
+          const p = fontPresetSchema.safeParse(raw);
+          setFontConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'spreadsheet': {
+          const p = spreadsheetPresetSchema.safeParse(raw);
+          setSpreadsheetConfig(p.success ? p.data : raw);
+          break;
+        }
+        case 'document': {
+          const p = documentPresetSchema.safeParse(raw);
+          setDocumentConfig(p.success ? p.data : raw);
+          break;
+        }
+        default: {
+          const p = ffmpegPresetSchema.safeParse(raw);
+          setFfmpegConfig(p.success ? p.data : raw);
+        }
       }
     } else {
       setName('');
       setKind('image');
       setImageConfig({});
       setFfmpegConfig({});
+      setPdfConfig({});
+      setArchiveConfig({});
+      setFontConfig({});
+      setSpreadsheetConfig({});
+      setDocumentConfig({});
     }
     setError(null);
   }, [existing, open]);
@@ -426,20 +744,48 @@ export function PresetEditorDialog({
     }
 
     let config: unknown;
-    if (kind === 'image') {
-      const result = imagePresetSchema.safeParse(imageConfig);
-      if (!result.success) {
-        setError(result.error.issues[0]?.message ?? 'Invalid image config');
-        return;
+    switch (kind) {
+      case 'image': {
+        const r = imagePresetSchema.safeParse(imageConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
       }
-      config = result.data;
-    } else {
-      const result = ffmpegPresetSchema.safeParse(ffmpegConfig);
-      if (!result.success) {
-        setError(result.error.issues[0]?.message ?? 'Invalid FFmpeg config');
-        return;
+      case 'pdf': {
+        const r = pdfPresetSchema.safeParse(pdfConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
       }
-      config = result.data;
+      case 'archive': {
+        const r = archivePresetSchema.safeParse(archiveConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
+      case 'font': {
+        const r = fontPresetSchema.safeParse(fontConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
+      case 'spreadsheet': {
+        const r = spreadsheetPresetSchema.safeParse(spreadsheetConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
+      case 'document': {
+        const r = documentPresetSchema.safeParse(documentConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid config'); return; }
+        config = r.data;
+        break;
+      }
+      default: {
+        const r = ffmpegPresetSchema.safeParse(ffmpegConfig);
+        if (!r.success) { setError(r.error.issues[0]?.message ?? 'Invalid FFmpeg config'); return; }
+        config = r.data;
+      }
     }
 
     setSaving(true);
@@ -461,6 +807,29 @@ export function PresetEditorDialog({
       setSaving(false);
     }
   }
+
+  function renderConfigForm() {
+    switch (kind) {
+      case 'image': return <ImageConfigForm config={imageConfig} onChange={setImageConfig} />;
+      case 'pdf': return <PdfConfigForm config={pdfConfig} onChange={setPdfConfig} />;
+      case 'archive': return <ArchiveConfigForm config={archiveConfig} onChange={setArchiveConfig} />;
+      case 'font': return <FontConfigForm config={fontConfig} onChange={setFontConfig} />;
+      case 'spreadsheet': return <SpreadsheetConfigForm config={spreadsheetConfig} onChange={setSpreadsheetConfig} />;
+      case 'document': return <DocumentConfigForm config={documentConfig} onChange={setDocumentConfig} />;
+      default: return <FfmpegConfigForm config={ffmpegConfig} onChange={setFfmpegConfig} />;
+    }
+  }
+
+  const configLabel: Record<JobKind, string> = {
+    image: 'Image settings',
+    video: 'FFmpeg settings',
+    audio: 'FFmpeg settings',
+    document: 'Pandoc settings',
+    pdf: 'PDF settings',
+    archive: 'Archive settings',
+    font: 'Font settings',
+    spreadsheet: 'Spreadsheet settings',
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -486,7 +855,7 @@ export function PresetEditorDialog({
           {!isEdit && (
             <div className="flex flex-col gap-1">
               <Label>Kind</Label>
-              <div className="flex gap-1" role="radiogroup" aria-label="Preset kind">
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Preset kind">
                 {(Object.keys(KIND_LABELS) as JobKind[]).map((k) => (
                   <Button
                     key={k}
@@ -505,14 +874,8 @@ export function PresetEditorDialog({
 
           {/* Config */}
           <div className="flex flex-col gap-1">
-            <p className="text-sm font-medium">
-              {kind === 'image' ? 'Image settings' : 'FFmpeg settings'}
-            </p>
-            {kind === 'image' ? (
-              <ImageConfigForm config={imageConfig} onChange={setImageConfig} />
-            ) : (
-              <FfmpegConfigForm config={ffmpegConfig} onChange={setFfmpegConfig} />
-            )}
+            <p className="text-sm font-medium">{configLabel[kind]}</p>
+            {renderConfigForm()}
           </div>
 
           {error && (
@@ -527,7 +890,7 @@ export function PresetEditorDialog({
             Cancel
           </Button>
           <Button onClick={() => void handleSave()} disabled={saving}>
-            {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create preset'}
+            {saving ? 'Saving...' : isEdit ? 'Save changes' : 'Create preset'}
           </Button>
         </DialogFooter>
       </DialogContent>

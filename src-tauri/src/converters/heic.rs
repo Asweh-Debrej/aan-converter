@@ -217,6 +217,7 @@ fn run_blocking_heic(
         output_path: spec.output_path,
         bytes_in,
         bytes_out,
+        output_is_dir: false,
     })
 }
 
@@ -227,8 +228,8 @@ fn run_blocking_heic(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
+    #[allow(dead_code)]
     fn mock_handle() -> Option<AppHandle> {
         // AppHandle cannot be constructed in unit tests without a running Tauri
         // app. Tests that need the handle are integration tests. We verify the

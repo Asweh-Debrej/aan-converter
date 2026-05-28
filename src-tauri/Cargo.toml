@@ -82,6 +82,37 @@ jxl-oxide = { version = "0.12", features = ["image"] }
 rawler = "0.7"
 # Multi-size ICO packing: assembles the standard 16/32/48/64/128/256 px layers.
 ico = "0.3"
+# PSD/PSB decode: Photoshop document flatten + composite.
+psd = "0.3"
+
+# --- PDF ---
+# pdfium-render binds to the pdfium shared library (loaded at runtime via
+# dlopen/LoadLibrary). No pdfium binary is needed at compile time; it only
+# needs to be present when PDF→images conversion is requested. The `image_025`
+# feature enables direct DynamicImage output; `thread_safe` allows sending the
+# binding across async threads.
+pdfium-render = { version = "0.9", features = ["image_025", "thread_safe"] }
+
+# --- Archives (all pure-Rust / bundled-static for portability) ---
+# zip 2.x reads all common ZIP compression methods (Deflate, BZip2, ZStd, LZMA).
+zip = { version = "2", default-features = false, features = ["deflate", "time"] }
+# tar 0.4: TAR archive read and write.  Works with any std::io::{Read,Write}.
+tar = "0.4"
+# flate2: GZip + Deflate encoder/decoder (used for tar.gz and zip internals).
+flate2 = "1.0"
+# bzip2 + xz2: compression codecs needed for extracting .tar.bz2 / .tar.xz archives.
+bzip2 = "0.4"
+xz2 = "0.1"
+# zstd: Zstandard compression for tar.zst output and zip zstd entries.
+zstd = { version = "0.13", default-features = false }
+
+# --- Spreadsheet ---
+# calamine: read XLSX, XLS, ODS, CSV (no write; pure Rust).
+calamine = { version = "0.25", features = ["dates"] }
+# rust_xlsxwriter: write XLSX workbooks (pure Rust).
+rust_xlsxwriter = "0.81"
+# csv: RFC 4180 CSV reader/writer used for CSV↔TSV conversions.
+csv = "1.3"
 
 [dev-dependencies]
 tempfile = "3.13"

@@ -75,10 +75,19 @@ impl JobQueue {
         let id = spec.id.clone();
         let input = spec.input_path.to_string_lossy().to_string();
         let output = spec.output_path.to_string_lossy().to_string();
+        let extra_json = if spec.extra_inputs.is_empty() {
+            None
+        } else {
+            let paths: Vec<_> = spec.extra_inputs.iter().map(|p| p.to_string_lossy().to_string()).collect();
+            Some(serde_json::to_string(&paths).unwrap_or_default())
+        };
 
-        history::insert(&self.pool, &id, spec.kind, &input, &output, preset_id.as_deref())
-            .await
-            .map_err(|e| format!("db insert: {e}"))?;
+        history::insert(
+            &self.pool, &id, spec.kind, &input, &output, preset_id.as_deref(),
+            spec.output_is_dir, extra_json.as_deref(),
+        )
+        .await
+        .map_err(|e| format!("db insert: {e}"))?;
 
         let cancel = CancellationToken::new();
         self.cancels.insert(id.clone(), cancel.clone());
@@ -160,8 +169,11 @@ async fn run_one(
     drop(progress_task); // detached, fine to drop the JoinHandle
 
     match result {
-        Ok(ConversionOutput { bytes_in, bytes_out, .. }) => {
+        Ok(ConversionOutput { bytes_in, bytes_out, output_is_dir, .. }) => {
             let _ = history::set_sizes(&pool, &id, Some(bytes_in as i64), Some(bytes_out as i64)).await;
+            if output_is_dir {
+                let _ = history::set_output_is_dir(&pool, &id, true).await;
+            }
             let _ = history::set_status(&pool, &id, JobStatus::Success, None).await;
             emit_status(&app, &id, "success", None);
             info!(job = %id, "completed");
@@ -211,8 +223,20 @@ pub fn classify_by_extension(ext: &str) -> Option<JobKind> {
         | "cr2" | "nef" | "arw" | "dng" | "raf" | "rw2" | "orf" | "raw"
         // Apple image container (HEVC-compressed)
         | "heic" | "heif"
+        // Photoshop
+        | "psd" | "psb"
     ) {
         Some(JobKind::Image)
+    } else if matches!(ext, "pdf") {
+        Some(JobKind::Pdf)
+    } else if matches!(ext, "zip" | "tar" | "gz" | "bz2" | "xz" | "zst") {
+        Some(JobKind::Archive)
+    } else if matches!(ext, "ttf" | "otf" | "woff" | "woff2") {
+        Some(JobKind::Font)
+    } else if matches!(ext, "xlsx" | "xls" | "ods" | "csv" | "tsv") {
+        Some(JobKind::Spreadsheet)
+    } else if matches!(ext, "md" | "markdown" | "rst" | "docx" | "odt" | "epub" | "html" | "htm") {
+        Some(JobKind::Document)
     } else {
         classify_av(ext)
     }
@@ -244,6 +268,8 @@ mod tests {
         // HEIC
         assert_eq!(classify_by_extension("heic"), Some(JobKind::Image));
         assert_eq!(classify_by_extension("heif"), Some(JobKind::Image));
+        // Photoshop
+        assert_eq!(classify_by_extension("psd"),  Some(JobKind::Image));
         // A/V
         assert_eq!(classify_by_extension("mp4"),  Some(JobKind::Video));
         assert_eq!(classify_by_extension("wmv"),  Some(JobKind::Video));
@@ -251,8 +277,16 @@ mod tests {
         assert_eq!(classify_by_extension("mp3"),  Some(JobKind::Audio));
         assert_eq!(classify_by_extension("wma"),  Some(JobKind::Audio));
         assert_eq!(classify_by_extension("flac"), Some(JobKind::Audio));
+        // New kinds
+        assert_eq!(classify_by_extension("pdf"),  Some(JobKind::Pdf));
+        assert_eq!(classify_by_extension("zip"),  Some(JobKind::Archive));
+        assert_eq!(classify_by_extension("ttf"),  Some(JobKind::Font));
+        assert_eq!(classify_by_extension("woff"), Some(JobKind::Font));
+        assert_eq!(classify_by_extension("xlsx"), Some(JobKind::Spreadsheet));
+        assert_eq!(classify_by_extension("csv"),  Some(JobKind::Spreadsheet));
+        assert_eq!(classify_by_extension("md"),   Some(JobKind::Document));
+        assert_eq!(classify_by_extension("docx"), Some(JobKind::Document));
         // Unknown
-        assert_eq!(classify_by_extension("zip"),  None);
-        assert_eq!(classify_by_extension("pdf"),  None); // not yet supported
+        assert_eq!(classify_by_extension("xyz"),  None);
     }
 }
