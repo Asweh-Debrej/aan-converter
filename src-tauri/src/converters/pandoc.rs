@@ -105,9 +105,19 @@ impl PandocConverter {
 
 /// File extensions that Pandoc can read (not exhaustive — just used for
 /// `supports()` routing so the converter claims the right jobs).
+///
+/// PDF input: Pandoc 3.x has a built-in native PDF reader. Older Pandoc builds
+/// require `pdftotext` (from the poppler-utils package) to be installed on the
+/// host. For a zero-dependency PDF-to-text path, prefer the built-in
+/// `pdf-to-txt` preset (kind=pdf, direction=to_text) which uses the bundled
+/// pdfium library instead.
 const DOCUMENT_IN: &[&str] = &[
     "md", "markdown", "rst", "txt", "html", "htm", "docx", "odt", "epub",
     "tex", "latex", "org", "wiki", "adoc", "asciidoc",
+    // Jupyter Notebook, Textile markup, MediaWiki markup
+    "ipynb", "textile", "mediawiki",
+    // PDF: requires Pandoc 3.x (built-in reader) or pdftotext on the host.
+    "pdf",
 ];
 
 #[async_trait]
@@ -328,6 +338,25 @@ mod tests {
         );
         assert!(msg.contains("binary document"), "should mention binary document");
         assert!(msg.contains("auto-detect"), "should hint at auto-detect");
+    }
+
+    #[test]
+    fn document_in_includes_common_formats() {
+        // Core document formats must be present.
+        assert!(DOCUMENT_IN.contains(&"md"));
+        assert!(DOCUMENT_IN.contains(&"docx"));
+        assert!(DOCUMENT_IN.contains(&"html"));
+        assert!(DOCUMENT_IN.contains(&"txt"));
+    }
+
+    #[test]
+    fn document_in_includes_pdf() {
+        // PDF must be in DOCUMENT_IN so a document-kind preset can invoke
+        // Pandoc for PDF → text/markdown conversion.
+        assert!(
+            DOCUMENT_IN.contains(&"pdf"),
+            "pdf must be in DOCUMENT_IN for PDF→text via Pandoc"
+        );
     }
 
     #[test]

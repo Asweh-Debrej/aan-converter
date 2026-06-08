@@ -53,11 +53,11 @@ Cancellation is implemented with `tokio_util::CancellationToken`s kept in a `Das
 
 - **`ImageNativeConverter`** (`image_native.rs`): pure-Rust pipeline using `image`, `oxipng`, `ravif`, and `webp`. Decodes input, optionally resizes (Lanczos3), strips EXIF, encodes to PNG/JPEG/WebP/AVIF/ICO/BMP/TIFF/GIF/EPS/ICNS. Also handles PSD, RAW, HDR via `psd` + `rawler` + `exr` crates. Blocking work runs inside `spawn_blocking`.
 - **`FfmpegConverter`** (`ffmpeg.rs`): invokes the FFmpeg sidecar. Handles video and audio conversion. Parses `-progress pipe:1` for live progress. Writes to `.partial.<ext>` and renames on success.
-- **`PdfConverter`** (`pdf.rs`): uses `pdfium-render` to render each PDF page as an image (PNG/JPEG/WebP) into an output directory, or assembles images into a minimal PDF. Direction is controlled by `config.direction` (`to_images` | `to_pdf`).
+- **`PdfConverter`** (`pdf.rs`): uses `pdfium-render` to render each PDF page as an image (PNG/JPEG/WebP) into an output directory, assembles images into a minimal PDF, merges multiple PDFs, or extracts the text layer from a PDF into a `.txt` file. Direction is controlled by `config.direction` (`to_images` | `to_pdf` | `merge_pdf` | `to_text`). The `to_text` direction uses pdfium's built-in text extraction -- no external tools required -- and is the recommended path for PDF-to-plaintext conversion (see the built-in `pdf-to-txt` preset).
 - **`ArchiveConverter`** (`archive.rs`): compresses files/folders into ZIP, TAR.GZ, or TAR.ZST, or extracts existing archives. Uses `zip 2`, `tar`, `flate2`, `zstd`, `bzip2`, `xz2`. All extract paths are validated with `safe_join` to prevent zip-slip attacks. Compress jobs accept `extra_inputs` (additional files/folders alongside the primary `input_path`).
 - **`FontConverter`** (`font.rs`): converts TTF/OTF to WOFF1 and back. WOFF1 uses deflate compression via `flate2` (pure Rust, no binary dependencies).
 - **`SpreadsheetConverter`** (`spreadsheet.rs`): reads XLSX/XLS/ODS/CSV/TSV via `calamine`, writes via `rust_xlsxwriter` (XLSX) or `csv` (CSV/TSV). Uses the `Data` enum from calamine 0.25.
-- **`PandocConverter`** (`pandoc.rs`): shells out to the bundled `pandoc` sidecar. Converts between Markdown, HTML, DOCX, ODT, RST, EPUB, LaTeX, PDF, and many other formats. Parses stderr to surface actionable errors (e.g. LaTeX-not-found for PDF output).
+- **`PandocConverter`** (`pandoc.rs`): shells out to the bundled `pandoc` sidecar. Converts between Markdown, HTML, DOCX, ODT, RST, EPUB, LaTeX, PDF, and many other formats. Parses stderr to surface actionable errors (e.g. LaTeX-not-found for PDF output). Also accepts PDF as input (`from_format: "pdf"`); requires Pandoc 3.x (built-in PDF reader) or `pdftotext` from poppler-utils on the host. For a zero-dependency PDF-to-text path, prefer the `pdf-to-txt` preset (kind=pdf, direction=to_text) which uses the bundled pdfium library.
 
 ### `src-tauri/src/security/paths.rs`
 
@@ -73,7 +73,7 @@ Pool opened with WAL, busy_timeout 5s, FKs on. Migrations are embedded with `sql
 
 ### `src-tauri/src/presets/`
 
-`seed_builtins` upserts all built-in presets at startup. Covers all eight job kinds including PDF (4 presets), Archive (4 presets), Font (2 presets), Spreadsheet (3 presets), and Document/Pandoc (6 presets including `doc-md-to-pdf` which requires LaTeX).
+`seed_builtins` upserts all built-in presets at startup. Covers all job kinds including PDF (5 presets: `to_images`, `to_text`, `to_pdf`, `merge_pdf`), Archive (4 presets), Font (2 presets), Spreadsheet (3 presets), and Document/Pandoc presets including `doc-pdf-to-txt` (PDF → plain text via Pandoc, requires Pandoc 3.x or pdftotext) and `doc-md-to-pdf` (requires LaTeX).
 
 ### `src-tauri/src/commands/`
 

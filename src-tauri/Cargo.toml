@@ -88,10 +88,13 @@ psd = "0.3"
 # --- PDF ---
 # pdfium-render binds to the pdfium shared library (loaded at runtime via
 # dlopen/LoadLibrary). No pdfium binary is needed at compile time; it only
-# needs to be present when PDF→images conversion is requested. The `image_025`
-# feature enables direct DynamicImage output; `thread_safe` allows sending the
-# binding across async threads.
+# needs to be present when PDF→images or PDF→merge conversion is requested.
+# The `image_025` feature enables direct DynamicImage output; `thread_safe`
+# allows sending the binding across async threads.
 pdfium-render = { version = "0.9", features = ["image_025", "thread_safe"] }
+# pdf-extract: pure-Rust PDF text-layer extraction (MIT). Used for the
+# direction="to_text" path so that PDF→plain text works without pdfium.
+pdf-extract = "0.10"
 
 # --- Archives (all pure-Rust / bundled-static for portability) ---
 # zip 2.x reads all common ZIP compression methods (Deflate, BZip2, ZStd, LZMA).

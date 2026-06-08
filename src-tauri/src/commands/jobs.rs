@@ -245,6 +245,7 @@ fn derive_extension_and_dir_flag(
                 .unwrap_or("to_images");
             match dir {
                 "to_pdf" | "merge_pdf" => Ok(("pdf".into(), false)),
+                "to_text" => Ok(("txt".into(), false)),
                 _ => {
                     // PDF→images writes into a directory.
                     let fmt = cfg
@@ -376,6 +377,8 @@ fn pandoc_format_to_ext(fmt: &str) -> String {
         "haddock" => "hs",
         "man" => "1",
         "zimwiki" | "jira" | "xwiki" | "twiki" => "txt",
+        // Pandoc plain-text output formats map to .txt
+        "plain" | "txt" => "txt",
         _ => fmt,
     }
     .into()
@@ -417,4 +420,46 @@ fn avoid_overwrite(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pandoc_format_to_ext_plain_yields_txt() {
+        // Pandoc's "plain" format should produce a .txt file, not ".plain".
+        assert_eq!(pandoc_format_to_ext("plain"), "txt");
+    }
+
+    #[test]
+    fn pandoc_format_to_ext_txt_yields_txt() {
+        assert_eq!(pandoc_format_to_ext("txt"), "txt");
+    }
+
+    #[test]
+    fn pandoc_format_to_ext_common_formats() {
+        assert_eq!(pandoc_format_to_ext("markdown"), "md");
+        assert_eq!(pandoc_format_to_ext("docx"), "docx");
+        assert_eq!(pandoc_format_to_ext("html"), "html");
+        assert_eq!(pandoc_format_to_ext("pdf"), "pdf");
+        assert_eq!(pandoc_format_to_ext("epub"), "epub");
+        assert_eq!(pandoc_format_to_ext("rst"), "rst");
+    }
+
+    #[test]
+    fn derive_extension_document_plain_yields_txt() {
+        let cfg = serde_json::json!({"from_format": "pdf", "to_format": "plain"});
+        let (ext, is_dir) = derive_extension_and_dir_flag(&cfg, JobKind::Document).unwrap();
+        assert_eq!(ext, "txt");
+        assert!(!is_dir);
+    }
+
+    #[test]
+    fn derive_extension_pdf_to_text_yields_txt() {
+        let cfg = serde_json::json!({"direction": "to_text"});
+        let (ext, is_dir) = derive_extension_and_dir_flag(&cfg, JobKind::Pdf).unwrap();
+        assert_eq!(ext, "txt");
+        assert!(!is_dir);
+    }
 }

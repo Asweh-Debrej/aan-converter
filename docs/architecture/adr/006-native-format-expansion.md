@@ -1,6 +1,6 @@
 # ADR-006: Native format expansion (Phases 1-6)
 
-**Status**: Accepted  
+**Status**: Accepted
 **Date**: 2025-01
 
 ## Context

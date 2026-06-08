@@ -517,31 +517,32 @@ function PdfConfigForm({
   const set = <K extends keyof PdfPresetConfig>(key: K, val: PdfPresetConfig[K]) =>
     onChange({ ...config, [key]: val });
 
-  const mode = config.mode ?? 'images-to-pdf';
-  const isPdfToImages = mode === 'pdf-to-images';
+  const direction = config.direction ?? 'to_images';
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <Label htmlFor="pdf-mode">Mode</Label>
+        <Label htmlFor="pdf-direction">Mode</Label>
         <NativeSelect
-          id="pdf-mode"
-          value={mode}
-          onChange={(v) => set('mode', v as PdfPresetConfig['mode'])}
+          id="pdf-direction"
+          value={direction}
+          onChange={(v) => set('direction', v as PdfPresetConfig['direction'])}
         >
-          <option value="images-to-pdf">Images to PDF</option>
-          <option value="pdf-to-images">PDF to images</option>
+          <option value="to_pdf">Images → PDF</option>
+          <option value="to_images">PDF → Images (pages)</option>
+          <option value="to_text">PDF → Plain text</option>
+          <option value="merge_pdf">Merge PDFs into one</option>
         </NativeSelect>
       </div>
 
-      {isPdfToImages ? (
+      {direction === 'to_images' && (
         <>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="pdf-fmt">Output format</Label>
+            <Label htmlFor="pdf-img-fmt">Output format</Label>
             <NativeSelect
-              id="pdf-fmt"
-              value={config.output_format ?? 'png'}
-              onChange={(v) => set('output_format', v as PdfPresetConfig['output_format'])}
+              id="pdf-img-fmt"
+              value={config.image_format ?? 'png'}
+              onChange={(v) => set('image_format', v as PdfPresetConfig['image_format'])}
             >
               <option value="png">PNG</option>
               <option value="jpg">JPEG</option>
@@ -555,7 +556,7 @@ function PdfConfigForm({
             max={600}
             onChange={(v) => set('dpi', v)}
           />
-          {(config.output_format ?? 'png') === 'jpg' && (
+          {(config.image_format ?? 'png') === 'jpg' && (
             <RangeField
               id="pdf-quality"
               label="JPEG quality"
@@ -566,7 +567,9 @@ function PdfConfigForm({
             />
           )}
         </>
-      ) : (
+      )}
+
+      {direction === 'to_pdf' && (
         <div className="flex flex-col gap-1">
           <Label htmlFor="pdf-page-size">Page size</Label>
           <NativeSelect
@@ -579,6 +582,13 @@ function PdfConfigForm({
             <option value="fit">Fit to image</option>
           </NativeSelect>
         </div>
+      )}
+
+      {direction === 'to_text' && (
+        <p className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-300">
+          Extracts the text layer from a PDF. Works well for text-based PDFs.
+          Scanned/image-only PDFs will produce empty or minimal output (no OCR).
+        </p>
       )}
     </div>
   );
@@ -712,6 +722,43 @@ function SpreadsheetConfigForm({
 
 // ---------- DocumentConfigForm ----------------------------------------------
 
+const DOC_FROM_OPTIONS = [
+  { value: '', label: '(auto-detect from file extension)' },
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'docx', label: 'DOCX (Word)' },
+  { value: 'odt', label: 'ODT (LibreOffice Writer)' },
+  { value: 'html', label: 'HTML' },
+  { value: 'rst', label: 'reStructuredText' },
+  { value: 'latex', label: 'LaTeX' },
+  { value: 'org', label: 'Org-mode' },
+  { value: 'asciidoc', label: 'AsciiDoc' },
+  { value: 'ipynb', label: 'Jupyter Notebook' },
+  { value: 'textile', label: 'Textile' },
+  { value: 'mediawiki', label: 'MediaWiki' },
+  { value: 'epub', label: 'EPUB' },
+  { value: 'txt', label: 'Plain text / TXT' },
+] as const;
+
+const DOC_TO_OPTIONS = [
+  { value: 'html', label: 'HTML' },
+  { value: 'plain', label: 'Plain text (.txt)' },
+  { value: 'docx', label: 'DOCX (Word)' },
+  { value: 'odt', label: 'ODT (LibreOffice Writer)' },
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'rst', label: 'reStructuredText' },
+  { value: 'latex', label: 'LaTeX' },
+  { value: 'epub', label: 'EPUB' },
+  { value: 'pdf', label: 'PDF (requires LaTeX)' },
+  { value: 'asciidoc', label: 'AsciiDoc' },
+  { value: 'man', label: 'Man page' },
+  { value: 'docbook5', label: 'DocBook XML' },
+  { value: 'mediawiki', label: 'MediaWiki markup' },
+  { value: 'ipynb', label: 'Jupyter Notebook' },
+] as const;
+
+const KNOWN_FROM_VALUES = new Set(DOC_FROM_OPTIONS.map((o) => o.value));
+const KNOWN_TO_VALUES = new Set(DOC_TO_OPTIONS.map((o) => o.value));
+
 function DocumentConfigForm({
   config,
   onChange,
@@ -722,29 +769,69 @@ function DocumentConfigForm({
   const set = <K extends keyof DocumentPresetConfig>(key: K, val: DocumentPresetConfig[K]) =>
     onChange({ ...config, [key]: val });
 
+  const from = config.from_format ?? '';
   const to = config.to_format ?? 'html';
   const isPdf = to === 'pdf';
+
+  // Allow freeform custom values not in the dropdown list
+  const isCustomFrom = from !== '' && !(KNOWN_FROM_VALUES as Set<string>).has(from);
+  const isCustomTo = !(KNOWN_TO_VALUES as Set<string>).has(to);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-1">
           <Label htmlFor="doc-from">From format</Label>
-          <Input
+          <NativeSelect
             id="doc-from"
-            placeholder="markdown"
-            value={config.from_format ?? ''}
-            onChange={(e) => set('from_format', e.target.value)}
-          />
+            value={isCustomFrom ? '__custom__' : from}
+            onChange={(v) => {
+              if (v === '__custom__') return; // user must type in the input below
+              set('from_format', v);
+            }}
+          >
+            {DOC_FROM_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+            <option value="__custom__">Custom…</option>
+          </NativeSelect>
+          {isCustomFrom && (
+            <Input
+              placeholder="pandoc format string"
+              value={from}
+              onChange={(e) => set('from_format', e.target.value)}
+              className="mt-1"
+            />
+          )}
+          {from === '' && (
+            <p className="text-xs text-muted-foreground">
+              Pandoc will infer the format from the file extension.
+            </p>
+          )}
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor="doc-to">To format</Label>
-          <Input
+          <NativeSelect
             id="doc-to"
-            placeholder="html"
-            value={config.to_format ?? ''}
-            onChange={(e) => set('to_format', e.target.value)}
-          />
+            value={isCustomTo ? '__custom__' : to}
+            onChange={(v) => {
+              if (v === '__custom__') return;
+              set('to_format', v);
+            }}
+          >
+            {DOC_TO_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+            <option value="__custom__">Custom…</option>
+          </NativeSelect>
+          {isCustomTo && (
+            <Input
+              placeholder="pandoc format string"
+              value={to}
+              onChange={(e) => set('to_format', e.target.value)}
+              className="mt-1"
+            />
+          )}
         </div>
       </div>
       {isPdf && (

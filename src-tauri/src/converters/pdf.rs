@@ -32,7 +32,8 @@ use crate::util::atomic_write::atomic_write;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PdfPresetConfig {
-    /// Conversion direction: "to_pdf" (image → PDF) or "to_images" (PDF → images).
+    /// Conversion direction: "to_pdf" (image → PDF), "to_images" (PDF → images),
+    /// "merge_pdf" (merge PDFs), or "to_text" (extract text layer from PDF).
     #[serde(default = "default_direction")]
     pub direction: String,
     /// Output image format when direction = "to_images". Defaults to "png".
@@ -103,6 +104,9 @@ impl Converter for PdfConverter {
                 let ext = ext_lower(&spec.input_path).unwrap_or_default();
                 IMAGE_IN.contains(&ext.as_str())
             }
+            "to_text" => {
+                ext_lower(&spec.input_path).as_deref() == Some("pdf")
+            }
             "to_images" => {
                 ext_lower(&spec.input_path).as_deref() == Some("pdf")
             }
@@ -125,6 +129,7 @@ impl Converter for PdfConverter {
             serde_json::from_value(spec.preset_config.clone()).unwrap_or_default();
         match cfg.direction.as_str() {
             "to_pdf" => convert_image_to_pdf(spec, sink, cancel, cfg).await,
+            "to_text" => convert_pdf_to_text(spec, sink, cancel).await,
             "to_images" => convert_pdf_to_images(spec, sink, cancel, cfg, &self.handle).await,
             "merge_pdf" => merge_pdfs(spec, sink, cancel, cfg, &self.handle).await,
             other => Err(ConversionError::Other(format!("Unknown PDF direction: {other}"))),
@@ -524,6 +529,66 @@ fn render_all_pdf_pages_for_merge(
     let pdf = build_pdf(&pages, page_size)?;
     sink.send(1.0, Some("Done".into()), None);
     Ok(pdf)
+}
+
+// ---------------------------------------------------------------------------
+// PDF → Plain text  (pdf-extract, pure Rust — no pdfium required)
+// ---------------------------------------------------------------------------
+
+/// Extract all text from a PDF and write it to a `.txt` file.
+///
+/// Uses the `pdf-extract` crate (pure Rust, no external libraries needed).
+/// Works well for text-based PDFs. Scanned/image-only PDFs produce no text
+/// (OCR is out of scope).
+async fn convert_pdf_to_text(
+    spec: JobSpec,
+    sink: ProgressSink,
+    cancel: CancellationToken,
+) -> Result<ConversionOutput, ConversionError> {
+    let input_path = spec.input_path.clone();
+    let output_path = spec.output_path.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        extract_pdf_text_pure(&input_path, &output_path, cancel)
+    })
+    .await
+    .map_err(|e| ConversionError::Other(format!("PDF text task panicked: {e}")))??;
+
+    sink.send(1.0, Some("Done".into()), None);
+    info!("PDF → text complete");
+    Ok(result)
+}
+
+fn extract_pdf_text_pure(
+    input: &Path,
+    output: &Path,
+    cancel: CancellationToken,
+) -> Result<ConversionOutput, ConversionError> {
+    let bytes_in = input.metadata().map(|m| m.len()).unwrap_or(0);
+
+    if cancel.is_cancelled() {
+        return Err(ConversionError::Cancelled);
+    }
+
+    let text = pdf_extract::extract_text(input)
+        .map_err(|e| ConversionError::Other(format!("PDF text extraction failed: {e}")))?;
+
+    if cancel.is_cancelled() {
+        return Err(ConversionError::Cancelled);
+    }
+
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::util::atomic_write::atomic_write(output, text.as_bytes())?;
+
+    let bytes_out = text.len() as u64;
+    Ok(ConversionOutput {
+        output_path: output.to_path_buf(),
+        bytes_in,
+        bytes_out,
+        output_is_dir: false,
+    })
 }
 
 fn find_pdfium_library(handle: &AppHandle) -> Result<PathBuf, ConversionError> {

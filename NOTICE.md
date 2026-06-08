@@ -21,7 +21,7 @@ cargo install cargo-about
 cargo about generate about.hbs > THIRD_PARTY.html
 ```
 
-Notable categories: `tauri`, `tauri-plugin-*` (MIT/Apache-2.0), `image` (MIT/Apache-2.0), `webp`, `ravif` (BSD-3-Clause / MIT), `oxipng` (MIT), `kamadak-exif` (BSD-2-Clause), `tokio` (MIT), `sqlx` (MIT/Apache-2.0).
+Notable categories: `tauri`, `tauri-plugin-*` (MIT/Apache-2.0), `image` (MIT/Apache-2.0), `webp`, `ravif` (BSD-3-Clause / MIT), `oxipng` (MIT), `kamadak-exif` (BSD-2-Clause), `tokio` (MIT), `sqlx` (MIT/Apache-2.0), `pdf-extract` (MIT).
 
 ## JavaScript packages
 

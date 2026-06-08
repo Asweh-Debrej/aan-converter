@@ -165,6 +165,12 @@ pub async fn seed_builtins(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             json!({"direction": "to_images", "image_format": "png", "dpi": 150}),
         ),
         (
+            "pdf-to-txt",
+            "PDF → Plain text (text layer extraction)",
+            "pdf",
+            json!({"direction": "to_text"}),
+        ),
+        (
             "pdf-to-jpg-150dpi",
             "PDF → JPEG pages (150 dpi)",
             "pdf",
@@ -297,9 +303,63 @@ pub async fn seed_builtins(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         ),
         (
             "doc-to-txt",
-            "Document → Plain text",
+            "Document → Plain text (auto-detect format)",
             "document",
-            json!({"to_format": "plain", "standalone": false}),
+            json!({"from_format": "", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-docx-to-txt",
+            "DOCX → Plain text",
+            "document",
+            json!({"from_format": "docx", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-odt-to-txt",
+            "ODT → Plain text",
+            "document",
+            json!({"from_format": "odt", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-html-to-txt",
+            "HTML → Plain text",
+            "document",
+            json!({"from_format": "html", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-latex-to-txt",
+            "LaTeX → Plain text",
+            "document",
+            json!({"from_format": "latex", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-rst-to-txt",
+            "reStructuredText → Plain text",
+            "document",
+            json!({"from_format": "rst", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-org-to-txt",
+            "Org-mode → Plain text",
+            "document",
+            json!({"from_format": "org", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-adoc-to-txt",
+            "AsciiDoc → Plain text",
+            "document",
+            json!({"from_format": "asciidoc", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-ipynb-to-txt",
+            "Jupyter Notebook → Plain text",
+            "document",
+            json!({"from_format": "ipynb", "to_format": "plain", "standalone": false}),
+        ),
+        (
+            "doc-pdf-to-txt",
+            "PDF → Plain text via Pandoc (requires Pandoc 3.x or pdftotext)",
+            "document",
+            json!({"from_format": "pdf", "to_format": "plain", "standalone": false}),
         ),
         (
             "doc-docx-to-html",

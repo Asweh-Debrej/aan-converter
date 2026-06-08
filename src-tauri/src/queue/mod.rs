@@ -246,7 +246,12 @@ pub fn classify_by_extension(ext: &str) -> Option<JobKind> {
         // Note: "svg" classified as Image above (rasterisation via image_native).
         // ai/eps/emf/wmf/svgz → Vector (requires Inkscape)
         Some(JobKind::Vector)
-    } else if matches!(ext, "md" | "markdown" | "rst" | "docx" | "odt" | "html" | "htm") {
+    } else if matches!(
+        ext,
+        "md" | "markdown" | "rst" | "docx" | "odt" | "html" | "htm"
+        | "tex" | "latex" | "org" | "adoc" | "asciidoc"
+        | "ipynb" | "textile" | "mediawiki" | "txt"
+    ) {
         Some(JobKind::Document)
     } else {
         classify_av(ext)
@@ -306,8 +311,15 @@ mod tests {
         assert_eq!(classify_by_extension("cbz"),  Some(JobKind::Ebook));
         assert_eq!(classify_by_extension("ai"),   Some(JobKind::Vector));
         assert_eq!(classify_by_extension("eps"),  Some(JobKind::Vector));
-        assert_eq!(classify_by_extension("md"),   Some(JobKind::Document));
-        assert_eq!(classify_by_extension("docx"), Some(JobKind::Document));
+        assert_eq!(classify_by_extension("md"),        Some(JobKind::Document));
+        assert_eq!(classify_by_extension("docx"),      Some(JobKind::Document));
+        assert_eq!(classify_by_extension("tex"),       Some(JobKind::Document));
+        assert_eq!(classify_by_extension("org"),       Some(JobKind::Document));
+        assert_eq!(classify_by_extension("adoc"),      Some(JobKind::Document));
+        assert_eq!(classify_by_extension("ipynb"),     Some(JobKind::Document));
+        assert_eq!(classify_by_extension("textile"),   Some(JobKind::Document));
+        assert_eq!(classify_by_extension("mediawiki"), Some(JobKind::Document));
+        assert_eq!(classify_by_extension("txt"),       Some(JobKind::Document));
         // Unknown
         assert_eq!(classify_by_extension("xyz"),  None);
     }

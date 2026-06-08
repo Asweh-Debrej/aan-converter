@@ -59,15 +59,15 @@ export const newPresetSchema = z.object({
 });
 
 export const pdfPresetSchema = z.object({
-  /** 'images-to-pdf' | 'pdf-to-images' */
-  mode: z.enum(['images-to-pdf', 'pdf-to-images']).default('images-to-pdf'),
-  /** Output image format when extracting pages. */
-  output_format: z.enum(['png', 'jpg']).default('png'),
+  /** Conversion direction matching the Rust PdfPresetConfig.direction field. */
+  direction: z.enum(['to_pdf', 'to_images', 'merge_pdf', 'to_text']).default('to_images'),
+  /** Output image format when direction is to_images. */
+  image_format: z.enum(['png', 'jpg']).default('png'),
   /** DPI for PDF-to-image rendering. */
   dpi: z.number().int().min(72).max(600).default(150),
-  /** JPEG quality when output_format is jpg. */
+  /** JPEG quality when image_format is jpg. */
   quality: z.number().int().min(1).max(100).default(85),
-  /** Paper size for images-to-pdf. */
+  /** Paper size for to_pdf direction. */
   page_size: z.enum(['a4', 'letter', 'fit']).default('a4'),
 });
 
@@ -93,8 +93,9 @@ export const spreadsheetPresetSchema = z.object({
 });
 
 export const documentPresetSchema = z.object({
-  /** Pandoc input format string (e.g. 'markdown', 'docx', 'html'). */
-  from_format: z.string().min(1).default('markdown'),
+  /** Pandoc input format string (e.g. 'markdown', 'docx', 'html').
+   *  Empty string means "auto-detect from file extension" (omits --from flag). */
+  from_format: z.string().default(''),
   /** Pandoc output format string (e.g. 'html', 'docx', 'epub'). */
   to_format: z.string().min(1).default('html'),
   /** Extra Pandoc CLI arguments. */

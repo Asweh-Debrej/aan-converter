@@ -92,9 +92,14 @@ const PANDOC_ASSETS = {
   'aarch64-unknown-linux-gnu':  { asset: 'linux-arm64.tar.gz', member: '*/pandoc', ext: '' },
 };
 
-/** Platform-specific pdfium asset names from bblanchon/pdfium-binaries. */
+/** Platform-specific pdfium asset names from bblanchon/pdfium-binaries.
+ *
+ * Windows layout (chromium/7869+): the runtime DLL is under `bin/` and the
+ * MSVC import library (.lib) is under `lib/`.  Older releases used `lib/` for
+ * the DLL as well — keep this comment to explain the asymmetry.
+ */
 const PDFIUM_ASSETS = {
-  'x86_64-pc-windows-msvc': { asset: 'pdfium-win-x64.tgz',      lib: 'lib/pdfium.dll',        dest: 'pdfium.dll' },
+  'x86_64-pc-windows-msvc': { asset: 'pdfium-win-x64.tgz',      lib: 'bin/pdfium.dll',        dest: 'pdfium.dll' },
   'x86_64-apple-darwin':    { asset: 'pdfium-mac-x64.tgz',      lib: 'lib/libpdfium.dylib',    dest: 'libpdfium.dylib' },
   'aarch64-apple-darwin':   { asset: 'pdfium-mac-arm64.tgz',    lib: 'lib/libpdfium.dylib',    dest: 'libpdfium.dylib' },
   'x86_64-unknown-linux-gnu':  { asset: 'pdfium-linux-x64.tgz', lib: 'lib/libpdfium.so',       dest: 'libpdfium.so' },

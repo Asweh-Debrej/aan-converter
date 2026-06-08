@@ -56,7 +56,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": [],
+    "resources": [
+      "resources/pdfium.dll"
+    ],
     "externalBin": [
       "binaries/ffmpeg",
       "binaries/ffprobe",
@@ -66,7 +68,9 @@
     "homepage": "",
     "windows": {
       "wix": {
-        "language": ["en-US"]
+        "language": [
+          "en-US"
+        ]
       },
       "nsis": {
         "installerIcon": "icons/icon.ico",
@@ -74,7 +78,9 @@
       }
     },
     "linux": {
-      "appimage": { "bundleMediaFramework": false }
+      "appimage": {
+        "bundleMediaFramework": false
+      }
     },
     "macOS": {
       "minimumSystemVersion": "10.15",
